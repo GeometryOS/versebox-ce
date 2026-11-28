@@ -3,6 +3,7 @@
 package io.a10vm.ui.page.miuix.widgets
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.RowScope
@@ -110,6 +111,8 @@ fun MiuixSettingsScaffold(
     bottomContentPadding: Dp = MiuixListMetrics.SectionGap,
     imePadding: Boolean = false,
     topBarActions: @Composable RowScope.() -> Unit = {},
+    belowTopBar: @Composable () -> Unit = {},
+    compactTopBar: Boolean = false,
     floatingActionButton: @Composable () -> Unit = {},
     snackbarHost: @Composable () -> Unit = {},
     /**
@@ -128,26 +131,29 @@ fun MiuixSettingsScaffold(
     Scaffold(
         modifier = if (imePadding) Modifier.imePadding() else Modifier,
         topBar = {
-            TopAppBar(
-                modifier = Modifier.verseBoxMiuixBlurEffect(backdrop),
-                color = backdrop.getMiuixAppBarColor(),
-                title = title,
-                scrollBehavior = scrollBehavior,
-                navigationIcon = when {
-                    closeButton -> {
-                        { MiuixBackButton(icon = AppMiuixIcons.Close, onClick = { navigator.pop() }) }
-                    }
+            Column {
+                TopAppBar(
+                    modifier = Modifier.verseBoxMiuixBlurEffect(backdrop),
+                    color = backdrop.getMiuixAppBarColor(),
+                    title = title,
+                    scrollBehavior = scrollBehavior.takeUnless { compactTopBar },
+                    navigationIcon = when {
+                        closeButton -> {
+                            { MiuixBackButton(icon = AppMiuixIcons.Close, onClick = { navigator.pop() }) }
+                        }
 
-                    showBackButton -> {
-                        { MiuixBackButton(onClick = { navigator.pop() }) }
-                    }
+                        showBackButton -> {
+                            { MiuixBackButton(onClick = { navigator.pop() }) }
+                        }
 
-                    else -> {
-                        {}
-                    }
-                },
-                actions = topBarActions,
-            )
+                        else -> {
+                            {}
+                        }
+                    },
+                    actions = topBarActions,
+                )
+                belowTopBar()
+            }
         },
         floatingActionButton = floatingActionButton,
         snackbarHost = snackbarHost,

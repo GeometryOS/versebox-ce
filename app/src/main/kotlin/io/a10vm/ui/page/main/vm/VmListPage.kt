@@ -12,35 +12,43 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.add
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenuPopup
+import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import io.a10vm.ui.page.main.widget.chip.CapsuleTag
-import io.a10vm.ui.vm.vmBootingFx
+import androidx.compose.material3.SelectableDropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,14 +61,22 @@ import io.a10vm.runtime.VmRegistry
 import io.a10vm.ui.icons.AppIcons
 import io.a10vm.ui.navigation.LocalNavigator
 import io.a10vm.ui.navigation.Route
+import io.a10vm.ui.page.main.widget.chip.CapsuleTag
+import io.a10vm.ui.settings.rememberAppPreferences
 import io.a10vm.ui.theme.getMaterial3AppBarColor
 import io.a10vm.ui.theme.rememberMaterial3BlurBackdrop
 import io.a10vm.ui.theme.verseBoxMaterial3BlurEffect
-import io.a10vm.ui.vm.VmActions
 import io.a10vm.ui.verse.LocalAppState
 import io.a10vm.ui.verse.VmRuntime
-import top.yukonga.miuix.kmp.blur.layerBackdrop
+import io.a10vm.ui.vm.VmActions
+import io.a10vm.ui.vm.vmBootingFx
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import me.kanadex.geometryos.shared.VmListOrder
+import me.kanadex.geometryos.shared.VmListProjection
+import me.kanadex.geometryos.shared.VmListRows
 import top.yukonga.miuix.kmp.blur.LayerBackdrop
+import top.yukonga.miuix.kmp.blur.layerBackdrop
 
 /**
  * 虚拟机列表（Material 3 Expressive 分支）。
@@ -74,12 +90,32 @@ fun VmListPage(
     useBlur: Boolean,
     sharedBackdrop: LayerBackdrop? = null,
     title: String,
-    outerPadding: PaddingValues,
+    outerPadding: PaddingValues = PaddingValues(),
 ) {
     val navigator = LocalNavigator.current
     val context = androidx.compose.ui.platform.LocalContext.current
     val appState = LocalAppState.current
     val devices by appState.devices.collectAsStateWithLifecycle()
+    val preferences = rememberAppPreferences()
+    val order by preferences.vmListOrder.collectAsStateWithLifecycle()
+    var query by rememberSaveable { mutableStateOf("") }
+    var searching by rememberSaveable { mutableStateOf(false) }
+    val projection = remember { VmListProjection() }
+    val searchProjection = remember { VmListProjection() }
+    val listState = rememberLazyListState()
+    val searchListState = rememberLazyListState()
+    val snapshot by produceState<VmListRows?>(null, devices, order) {
+        value = withContext(Dispatchers.Default) {
+            synchronized(projection) { VmListRows("", order, projection.visible(devices, order, "")) }
+        }
+    }
+    val matches by produceState<VmListRows?>(null, devices, order, query) {
+        value = withContext(Dispatchers.Default) {
+            synchronized(searchProjection) {
+                VmListRows(query, order, searchProjection.visible(devices, order, query))
+            }
+        }
+    }
     val runtimes by appState.runtimes.collectAsStateWithLifecycle()
     val devicesLoaded by appState.devicesLoaded.collectAsStateWithLifecycle()
     val backup = me.kanadex.geometryos.backup.LocalBackup.current
@@ -89,70 +125,119 @@ fun VmListPage(
     val topAppBarState = rememberTopAppBarState()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(topAppBarState)
     val backdrop = sharedBackdrop ?: rememberMaterial3BlurBackdrop(useBlur)
-
-    Scaffold(
-        modifier = Modifier
-            .fillMaxSize()
-            .nestedScroll(scrollBehavior.nestedScrollConnection),
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        topBar = {
-            LargeFlexibleTopAppBar(
-                modifier = Modifier.verseBoxMaterial3BlurEffect(backdrop),
-                windowInsets = TopAppBarDefaults.windowInsets.add(WindowInsets(left = 12.dp)),
-                title = { Text(text = title) },
-                scrollBehavior = scrollBehavior,
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = backdrop.getMaterial3AppBarColor(),
-                    titleContentColor = MaterialTheme.colorScheme.onBackground,
-                    scrolledContainerColor = backdrop.getMaterial3AppBarColor(),
-                ),
-            )
-        },
-    ) { paddingValues ->
-        LazyColumn(
+    // 进二级页之前先把搜索收掉，否则返回栈里留着一个搜索态，用户按返回会回到"搜索页面"。
+    val openVm = { id: String ->
+        query = ""
+        searching = false
+        navigator.push(Route.VmManage(id))
+    }
+    LaunchedEffect(query) { searchListState.scrollToItem(0) }
+    val deviceRow: @Composable (Modifier, VmDevice, () -> Unit) -> Unit = { modifier, device, onClick ->
+        val runtime = runtimes[device.id] ?: VmRuntime()
+        VmCard(
+            modifier = modifier,
+            device = device,
+            runtime = runtime,
+            romTitle = appState.exactRomOf(device)?.title,
+            onClick = onClick,
+            onRename = { renameTarget = device },
+            onManage = { openVm(device.id) },
+            onLaunch = { VmActions.launch(context, appState, device, runtime) },
+            onStop = { stopTarget = device },
+            onBackup = { backup.dispatch(me.kanadex.geometryos.backup.BackupAction.Capture(device.id)) },
+        )
+    }
+    val notice: @Composable (String, String?) -> Unit = { heading, summary ->
+        ElevatedCard(
             modifier = Modifier
-                .fillMaxSize()
-                .then(backdrop?.let { Modifier.layerBackdrop(it) } ?: Modifier),
-            contentPadding = PaddingValues(
-                top = paddingValues.calculateTopPadding(),
-                bottom = outerPadding.calculateBottomPadding() + 88.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceBright),
         ) {
-            if (devicesLoaded && devices.isEmpty()) {
-                item {
-                    ElevatedCard(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceBright),
-                    ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Text("还没有虚拟机", style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                "点右下角的加号，选一个 ROM 建一台",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-            }
-            items(devices, key = { it.id }) { device ->
-                val runtime = runtimes[device.id] ?: VmRuntime()
-                VmCard(
-                    device = device,
-                    runtime = runtime,
-                    romTitle = appState.exactRomOf(device)?.title,
-                    onClick = { navigator.push(Route.VmManage(device.id)) },
-                    onRename = { renameTarget = device },
-                    onManage = { navigator.push(Route.VmManage(device.id)) },
-                    onLaunch = { VmActions.launch(context, appState, device, runtime) },
-                    onStop = { stopTarget = device },
-                    onBackup = { backup.dispatch(me.kanadex.geometryos.backup.BackupAction.Capture(device.id)) },
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text(heading, style = MaterialTheme.typography.titleMedium)
+                if (summary != null) Text(
+                    summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
+    }
+    val cards: LazyListScope.() -> Unit = {
+        val rows = snapshot?.takeIf { devicesLoaded }
+        if (rows == null) {
+            item(key = "loading") {
+                io.a10vm.ui.page.main.widget.setting.PageLoadingIndicator("正在读取虚拟机…", Modifier.fillParentMaxSize())
+            }
+        } else if (rows.rows.isEmpty()) {
+            item(key = "empty") { notice("还没有虚拟机", "点右下角的加号，选一个 ROM 建一台") }
+        }
+        items(rows?.rows.orEmpty(), key = { it.id }, contentType = { "vm" }) { device ->
+            deviceRow(Modifier.animateItem(), device) { openVm(device.id) }
+        }
+    }
+    // 搜索结果是同一批条目的另一种投影，键与主列表一致，所以点击后列表位置不会跳。
+    val searchCards: LazyListScope.() -> Unit = {
+        val rows = matches?.takeIf { it.isCurrent(query, order) }
+        if (rows == null) {
+            item(key = "search-loading") {
+                io.a10vm.ui.page.main.widget.setting.PageLoadingIndicator("正在筛选虚拟机…", Modifier.fillParentMaxSize())
+            }
+        } else if (rows.rows.isEmpty()) {
+            item(key = "search-empty") {
+                notice(if (query.isBlank()) "输入名称开始搜索" else "没有匹配的虚拟机", null)
+            }
+        }
+        items(rows?.rows.orEmpty(), key = { it.id }, contentType = { "vm" }) { device ->
+            deviceRow(Modifier.animateItem(), device) { openVm(device.id) }
+        }
+    }
+    Scaffold(
+        modifier = Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        topBar = {
+            Column {
+                LargeFlexibleTopAppBar(
+                    modifier = Modifier.verseBoxMaterial3BlurEffect(backdrop),
+                    windowInsets = TopAppBarDefaults.windowInsets.add(WindowInsets(left = 12.dp)),
+                    title = { Text(title) },
+                    actions = { VmOrderMenu(order, preferences::setVmListOrder) },
+                    scrollBehavior = scrollBehavior,
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = backdrop.getMaterial3AppBarColor(),
+                        titleContentColor = MaterialTheme.colorScheme.onBackground,
+                        scrolledContainerColor = backdrop.getMaterial3AppBarColor(),
+                    ),
+                )
+                VmSearchBarHost(
+                    query = query,
+                    onQueryChange = { query = it },
+                    expanded = searching,
+                    onExpandedChange = { searching = it },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    LazyColumn(
+                        state = searchListState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        content = searchCards,
+                    )
+                }
+            }
+        },
+    ) { padding ->
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize().then(backdrop?.let { Modifier.layerBackdrop(it) } ?: Modifier),
+            contentPadding = PaddingValues(
+                top = padding.calculateTopPadding(),
+                bottom = outerPadding.calculateBottomPadding() + 88.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            content = cards,
+        )
     }
 
     stopTarget?.let { device ->
@@ -188,8 +273,49 @@ fun VmListPage(
  * 一张虚拟机卡，结构与「配置」页的卡片对齐：
  * 上部标题（粗体）/ 副标题 / 运行详情 → 细线 → 下部状态胶囊 + 更多菜单 + 启动按钮。
  */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun VmOrderMenu(order: VmListOrder, onChange: (VmListOrder) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val directions = VmListOrder.Direction.entries
+    val fields = VmListOrder.Field.entries
+    Box {
+        IconButton(onClick = { open = true }) { Icon(AppIcons.Filter, contentDescription = "虚拟机排序") }
+        DropdownMenuPopup(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuGroup(shapes = MenuDefaults.groupShape(index = 0, count = 2)) {
+                directions.forEachIndexed { index, direction ->
+                    SelectableDropdownMenuItem(
+                        selected = direction == order.direction,
+                        onClick = {
+                            onChange(order.copy(direction = direction))
+                            open = false
+                        },
+                        text = { Text(direction.label) },
+                        shapes = MenuDefaults.itemShape(index = index, count = directions.size),
+                    )
+                }
+            }
+            Spacer(Modifier.height(MenuDefaults.GroupSpacing))
+            DropdownMenuGroup(shapes = MenuDefaults.groupShape(index = 1, count = 2)) {
+                fields.forEachIndexed { index, field ->
+                    SelectableDropdownMenuItem(
+                        selected = field == order.field,
+                        onClick = {
+                            onChange(order.copy(field = field))
+                            open = false
+                        },
+                        text = { Text(field.label) },
+                        shapes = MenuDefaults.itemShape(index = index, count = fields.size),
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun VmCard(
+    modifier: Modifier,
     device: VmDevice,
     runtime: VmRuntime,
     romTitle: String?,
@@ -203,7 +329,7 @@ private fun VmCard(
     var menuExpanded by remember { mutableStateOf(false) }
 
     ElevatedCard(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
             .vmBootingFx(active = runtime.busy && !runtime.running),

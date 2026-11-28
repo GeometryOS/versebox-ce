@@ -12,11 +12,17 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -27,33 +33,42 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.a10vm.runtime.RenameResult
 import io.a10vm.runtime.VmDevice
 import io.a10vm.ui.icons.AppIcons
+import io.a10vm.ui.icons.AppMiuixIcons
 import io.a10vm.ui.navigation.LocalNavigator
 import io.a10vm.ui.navigation.Route
 import io.a10vm.ui.page.miuix.widgets.MiuixBadge
 import io.a10vm.ui.page.miuix.widgets.MiuixConfirmDialog
+import io.a10vm.ui.page.miuix.widgets.MiuixListMetrics
 import io.a10vm.ui.page.miuix.widgets.MiuixSettingsScaffold
 import io.a10vm.ui.page.miuix.widgets.miuixCardInset
 import io.a10vm.ui.page.miuix.widgets.miuixSection
+import io.a10vm.ui.settings.rememberAppPreferences
+import io.a10vm.ui.verse.LocalAppState
+import io.a10vm.ui.verse.VmRuntime
 import io.a10vm.ui.vm.VmActions
 import io.a10vm.ui.vm.startAndOpen
 import io.a10vm.ui.vm.vmBootingFx
-import io.a10vm.ui.verse.LocalAppState
-import io.a10vm.ui.verse.VmRuntime
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import me.kanadex.geometryos.shared.VmListOrder
+import me.kanadex.geometryos.shared.VmListProjection
+import me.kanadex.geometryos.shared.VmListRows
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.basic.HorizontalDivider
-import top.yukonga.miuix.kmp.basic.ListPopupColumn
-import top.yukonga.miuix.kmp.basic.PopupPositionProvider
-import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
+import top.yukonga.miuix.kmp.basic.DropdownImpl
+import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.ListPopupColumn
+import top.yukonga.miuix.kmp.basic.PopupPositionProvider
 import top.yukonga.miuix.kmp.basic.SnackbarHostState
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
+import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.PressFeedbackType
 import top.yukonga.miuix.kmp.window.WindowDialog
@@ -71,46 +86,125 @@ import top.yukonga.miuix.kmp.window.WindowListPopup
 fun MiuixVmListPage(
     enableBlur: Boolean,
     title: String,
-    outerPadding: PaddingValues,
-    snackbarHostState: SnackbarHostState,
+    outerPadding: PaddingValues = PaddingValues(),
+    snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
 ) {
     val navigator = LocalNavigator.current
     val context = LocalContext.current
     val appState = LocalAppState.current
     val devices by appState.devices.collectAsStateWithLifecycle()
+    val preferences = rememberAppPreferences()
+    val order by preferences.vmListOrder.collectAsStateWithLifecycle()
+    var status by rememberSaveable(stateSaver = VmSearchStatusSaver) {
+        mutableStateOf(VmSearchStatus(label = "搜索虚拟机名称"))
+    }
+    val query = status.query
+    val searching = status.shouldExpand()
+    val projection = remember { VmListProjection() }
+    val searchProjection = remember { VmListProjection() }
+    val listState = rememberLazyListState()
+    val searchListState = rememberLazyListState()
+    val snapshot by produceState<VmListRows?>(null, devices, order) {
+        value = withContext(Dispatchers.Default) {
+            synchronized(projection) { VmListRows("", order, projection.visible(devices, order, "")) }
+        }
+    }
+    val matches by produceState<VmListRows?>(null, devices, order, query) {
+        value = withContext(Dispatchers.Default) {
+            synchronized(searchProjection) {
+                VmListRows(query, order, searchProjection.visible(devices, order, query))
+            }
+        }
+    }
     val runtimes by appState.runtimes.collectAsStateWithLifecycle()
     val devicesLoaded by appState.devicesLoaded.collectAsStateWithLifecycle()
     val backup = me.kanadex.geometryos.backup.LocalBackup.current
 
     var renameTarget by remember { mutableStateOf<VmDevice?>(null) }
     var stopTarget by remember { mutableStateOf<VmDevice?>(null) }
-
-    MiuixSettingsScaffold(
-        title = title,
-        enableBlur = enableBlur,
-        outerPadding = outerPadding,
-        bottomContentPadding = 88.dp,
-    ) {
-        if (devicesLoaded && devices.isEmpty()) {
+    // 进二级页之前先把搜索收掉，否则返回栈里留着一个搜索态，用户按返回会回到"搜索页面"。
+    val openVm = { id: String ->
+        status = status.copy(query = "", stage = VmSearchStatus.Stage.Collapsed)
+        navigator.push(Route.VmManage(id))
+    }
+    LaunchedEffect(query) { searchListState.scrollToItem(0) }
+    val deviceRow: @Composable (Modifier, VmDevice, () -> Unit) -> Unit = { modifier, device, onClick ->
+        val runtime = runtimes[device.id] ?: VmRuntime()
+        MiuixVmCard(
+            modifier = modifier,
+            device = device,
+            romTitle = appState.exactRomOf(device)?.title,
+            runtime = runtime,
+            onClick = onClick,
+            onLaunch = { VmActions.launch(context, appState, device, runtime) },
+            onStop = { stopTarget = device },
+            onBackup = { backup.dispatch(me.kanadex.geometryos.backup.BackupAction.Capture(device.id)) },
+            onRename = { renameTarget = device },
+        )
+    }
+    val cards: LazyListScope.() -> Unit = {
+        val rows = snapshot?.takeIf { devicesLoaded }
+        if (rows == null) {
+            item(key = "loading") {
+                io.a10vm.ui.page.miuix.widgets.MiuixPageLoading("正在读取虚拟机…", Modifier.fillParentMaxSize())
+            }
+        } else if (rows.rows.isEmpty()) {
+            miuixSection {
+                BasicComponent(title = "还没有虚拟机", summary = "点右下角的加号新建一台")
+            }
+        }
+        items(rows?.rows.orEmpty(), key = { it.id }, contentType = { "vm" }) { device ->
+            deviceRow(Modifier.animateItem(), device) { openVm(device.id) }
+        }
+    }
+    // 搜索结果是同一批条目的另一种投影，键与主列表一致，所以点击后列表位置不会跳。
+    val searchCards: LazyListScope.() -> Unit = {
+        val rows = matches?.takeIf { it.isCurrent(query, order) }
+        if (rows == null) {
+            item(key = "search-loading") {
+                io.a10vm.ui.page.miuix.widgets.MiuixPageLoading("正在筛选虚拟机…", Modifier.fillParentMaxSize())
+            }
+        } else if (rows.rows.isEmpty()) {
             miuixSection {
                 BasicComponent(
-                    title = "还没有虚拟机",
-                    summary = "点右下角的加号新建一台，或者从主页的「内置 ROM」进去。",
+                    title = if (query.isBlank()) "输入名称开始搜索" else "没有匹配的虚拟机",
                 )
             }
         }
-
-        items(devices, key = { it.id }) { device ->
-            val runtime = runtimes[device.id] ?: VmRuntime()
-            MiuixVmCard(
-                device = device,
-                romTitle = appState.exactRomOf(device)?.title,
-                runtime = runtime,
-                onClick = { navigator.push(Route.VmManage(device.id)) },
-                onLaunch = { VmActions.launch(context, appState, device, runtime) },
-                onStop = { stopTarget = device },
-                onBackup = { backup.dispatch(me.kanadex.geometryos.backup.BackupAction.Capture(device.id)) },
-                onRename = { renameTarget = device },
+        items(rows?.rows.orEmpty(), key = { it.id }, contentType = { "vm" }) { device ->
+            deviceRow(Modifier.animateItem(), device) { openVm(device.id) }
+        }
+    }
+    // 展开层必须是页面最后一个子节点，否则盖不住顶栏，用户会看到两层输入框叠在一起。
+    Box(modifier = Modifier.fillMaxSize()) {
+        MiuixSettingsScaffold(
+            title = title,
+            enableBlur = enableBlur,
+            outerPadding = outerPadding,
+            listState = listState,
+            belowTopBar = {
+                MiuixVmSearchTopBarField(status = status, onStatusChange = { status = it })
+            },
+            topBarActions = {
+                if (!searching) MiuixVmOrderMenu(order, preferences::setVmListOrder)
+            },
+            bottomContentPadding = 88.dp,
+            content = {
+                if (!searching) cards()
+            },
+        )
+        // 这一层始终组合：它靠 animateDpAsState 从折叠位置动画到顶部来推进状态机，
+        // 只在展开时才组合就会"出生即终点"，动画不跑、完成回调不触发，结果区永远不出现。
+        MiuixVmSearchSurface(status = status, onStatusChange = { status = it }) {
+            LazyColumn(
+                state = searchListState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    top = MiuixListMetrics.SectionGap,
+                    bottom = MiuixListMetrics.SectionGap,
+                ),
+                verticalArrangement = Arrangement.spacedBy(MiuixListMetrics.SectionGap),
+                content = searchCards,
             )
         }
     }
@@ -149,7 +243,37 @@ fun MiuixVmListPage(
  * 整张卡可点（进管理页），启动中也不禁止跳转。
  */
 @Composable
+private fun MiuixVmOrderMenu(order: VmListOrder, onChange: (VmListOrder) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }, holdDownState = open) {
+            Icon(AppMiuixIcons.Tune, contentDescription = "虚拟机排序")
+        }
+        WindowListPopup(show = open, alignment = PopupPositionProvider.Align.End, onDismissRequest = { open = false }) {
+            ListPopupColumn {
+                VmListOrder.Direction.entries.forEachIndexed { index, option ->
+                    DropdownImpl(text = option.label, optionSize = VmListOrder.Direction.entries.size,
+                        isSelected = option == order.direction, index = index, onSelectedIndexChange = {
+                            onChange(order.copy(direction = option))
+                            open = false
+                        })
+                }
+                HorizontalDivider()
+                VmListOrder.Field.entries.forEachIndexed { index, option ->
+                    DropdownImpl(text = option.label, optionSize = VmListOrder.Field.entries.size,
+                        isSelected = option == order.field, index = index, onSelectedIndexChange = {
+                            onChange(order.copy(field = option))
+                            open = false
+                        })
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun MiuixVmCard(
+    modifier: Modifier,
     device: VmDevice,
     romTitle: String?,
     runtime: VmRuntime,
@@ -162,7 +286,7 @@ private fun MiuixVmCard(
     // 菜单弹层以这张卡的「更多」按钮为锚点，与记录页右上角筛选同款交互。
     var menuOpen by remember { mutableStateOf(false) }
     Card(
-        modifier = Modifier
+        modifier = modifier
             .miuixCardInset()
             .vmBootingFx(active = runtime.busy && !runtime.running),
         onClick = onClick,

@@ -1,6 +1,7 @@
 package io.a10vm.ui.settings
 
 import android.content.Context
+import me.kanadex.geometryos.shared.VmListOrder
 import android.content.SharedPreferences
 import android.os.Build
 import android.os.PowerManager
@@ -50,6 +51,7 @@ class AppPreferences private constructor(context: Context) {
          * 键名只允许在这里出现一次。
          */
         const val FILE_NAME = "versebox-settings"
+        private const val K_VM_ORDER = "app.vmListOrder"
         private const val K_MAIN_PAGE = "app.mainPage"
         const val KEY_COLLECT_RECORDS = "app.collectRecords"
 
@@ -63,6 +65,16 @@ class AppPreferences private constructor(context: Context) {
 
     private val context = context.applicationContext
     private val prefs: SharedPreferences = context.getSharedPreferences(FILE_NAME, Context.MODE_PRIVATE)
+    private val _vmListOrder = MutableStateFlow(readVmListOrder())
+    val vmListOrder = _vmListOrder.asStateFlow()
+
+    private fun readVmListOrder() = VmListOrder.decode(prefs.all[K_VM_ORDER] as? String)
+
+    fun setVmListOrder(order: VmListOrder) {
+        prefs.edit().putString(K_VM_ORDER, order.encode()).apply()
+        _vmListOrder.value = order
+    }
+
     private val _theme = MutableStateFlow(readTheme())
     private val _hideLauncherIcon = MutableStateFlow(prefs.getBoolean(K_HIDE_ICON, false))
     private val _collectRecords = MutableStateFlow(prefs.getBoolean(KEY_COLLECT_RECORDS, true))
@@ -99,6 +111,7 @@ class AppPreferences private constructor(context: Context) {
 
     /** 备份还原之后重新读一遍，让 UI 立刻跟着变。 */
     fun reload() {
+        _vmListOrder.value = readVmListOrder()
         _theme.value = readTheme()
         _hideLauncherIcon.value = prefs.getBoolean(K_HIDE_ICON, false)
         _collectRecords.value = prefs.getBoolean(KEY_COLLECT_RECORDS, true)
