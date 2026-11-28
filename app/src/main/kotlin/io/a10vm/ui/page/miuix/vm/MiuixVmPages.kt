@@ -273,6 +273,11 @@ fun MiuixVmManagePage(id: String, useBlur: Boolean) {
                 onClick = { navigator.push(Route.VmRomVersion(id)) },
             )
             BasicComponent(
+                title = "运行统计",
+                summary = device?.bootAt?.takeIf { it > 0L }?.let { me.kanadex.geometryos.shared.TimestampText.dateTime(it) } ?: "尚未成功启动",
+                onClick = { navigator.push(Route.VmStats(id)) },
+            )
+            BasicComponent(
                 title = "检查运行环境",
                 summary = "诊断 GPU / 输入 / 存储是否就绪",
                 enabled = VmActions.canInspect(runtime),

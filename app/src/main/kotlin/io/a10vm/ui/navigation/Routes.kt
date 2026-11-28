@@ -75,6 +75,10 @@ sealed interface Route : NavKey {
     @Serializable
     data class VmDisplay(val id: String) : Route
 
+    /** 运行统计：管理页「运行」分组进入（创建日期、最近启动、运行时长）。 */
+    @Serializable
+    data class VmStats(val id: String) : Route
+
     @Serializable
     data class RecordDetail(val id: Long) : Route
 

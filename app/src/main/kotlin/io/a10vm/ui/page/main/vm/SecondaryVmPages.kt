@@ -397,6 +397,14 @@ fun VmManagePage(id: String, useBlur: Boolean) {
                     }
                     item {
                         NavigationItemWidget(
+                            icon = AppIcons.Active,
+                            title = "运行统计",
+                            description = device?.bootAt?.takeIf { it > 0L }?.let { me.kanadex.geometryos.shared.TimestampText.dateTime(it) } ?: "尚未成功启动",
+                            onClick = { navigator.push(Route.VmStats(id)) },
+                        )
+                    }
+                    item {
+                        NavigationItemWidget(
                             icon = AppIcons.BugReport,
                             title = "检查运行环境",
                             description = "诊断 GPU / 输入 / 存储是否就绪",

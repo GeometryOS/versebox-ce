@@ -276,7 +276,15 @@ fun VerseBoxNavContainer(uiState: ThemeState, mainContent: @Composable () -> Uni
                     }
                 }
             }
-            // ROM 版本管理：列表型单选页，保留侧滑返回（docs/rom-package/14-版本管理/01 §2）。
+            entry<Route.VmStats>(swipeDismiss = swipeBackDirection) { key ->
+                VerseBoxNavEntry(interceptPredictiveBack, onBack) {
+                    if (uiState.useMiuix) {
+                        io.a10vm.ui.page.miuix.vm.MiuixVmStatsPage(key.id, useBlur)
+                    } else {
+                        io.a10vm.ui.page.main.vm.VmStatsPage(key.id, useBlur)
+                    }
+                }
+            }
             entry<Route.VmRomVersion>(swipeDismiss = swipeBackDirection) { key ->
                 VerseBoxNavEntry(interceptPredictiveBack, onBack) {
                     if (uiState.useMiuix) {
