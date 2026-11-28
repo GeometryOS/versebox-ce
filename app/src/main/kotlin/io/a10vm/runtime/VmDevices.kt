@@ -38,6 +38,14 @@ data class VmDevice(
     val romPayload: String = "",
     /** 这台虚拟机绑定的 ROM 来源（`RomSource` 的名字）；空串 = 旧实例，未记录。 */
     val romSource: String = "",
+    /** 注册表里的创建时间（毫秒）；0 = 旧实例未记录。 */
+    val createdAt: Long = 0L,
+    /** 最近一次启动成功的时间（毫秒）；0 = 从未成功启动。 */
+    val bootAt: Long = 0L,
+    /** 最近一次启动成功的会话起点；0 = 没有进行中的会话记录。 */
+    val sessionStartedAt: Long = 0L,
+    /** 该会话的结束时间；0 = 仍在运行或从未结束。 */
+    val sessionEndedAt: Long = 0L,
 )
 
 internal data class VmRomBinding(val key: String, val payload: String, val source: String)
@@ -80,6 +88,12 @@ class VmDevices(context: Context) {
     fun ensure(device: VmDevice) = registry.ensureDirectories(device)
 
     // 创建只能经 AppState.create 与统一新建页，门面不再提供第二条入口。
+
+    fun markSessionStarted(id: String, atMillis: Long = System.currentTimeMillis()): Boolean =
+        registry.markSessionStarted(id, atMillis)
+
+    fun markSessionEnded(id: String, atMillis: Long = System.currentTimeMillis()): Boolean =
+        registry.markSessionEnded(id, atMillis)
 
     fun delete(id: String): VmDevice? = registry.delete(id)
 

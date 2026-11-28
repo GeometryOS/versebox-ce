@@ -324,6 +324,7 @@ class VmService : Service() {
             runCatching { inst.session?.close() }
                 .onFailure { Log.w(TAG, "强制关闭会话失败：" + it.message) }
             inst.stopRequested.set(false)
+            if (inst.session?.alive != true) finishRuntimeStats(inst.id)
             inst.runningSince = 0L
             windows.remove(inst.id)
             inst.window = null
@@ -513,10 +514,14 @@ class VmService : Service() {
                     START -> {
                         // 点了停止之后才轮到启动：别再起一轮，直接收尾。
                         if (inst.stopRequested.get()) throw SessionCancelled()
-                        if (!session.alive) session.start()
+                        if (!session.alive) {
+                            session.start()
+                            inst.runningSince = System.currentTimeMillis()
+                            runCatching { registry.markSessionStarted(inst.id, inst.runningSince) }
+                                .onFailure { Log.w(TAG, "记录启动时间失败", it) }
+                        }
                         inst.window = session.window
                         inst.window?.let { windows[inst.id] = it } ?: windows.remove(inst.id)
-                        inst.runningSince = System.currentTimeMillis()
                         update(inst, "RUNNING",
                             "${inst.name} 已启动 · ${session.rom.name} 系统服务")
                     }
@@ -525,6 +530,7 @@ class VmService : Service() {
                         windows.remove(inst.id)
                         inst.window = null
                         session.close()
+                        finishRuntimeStats(inst.id)
                         update(inst, "IDLE", inst.name + " 已关机。")
                     }
                     ENABLE_MICROPHONE -> update(inst, if (session.alive) "RUNNING" else "IDLE",
@@ -609,6 +615,8 @@ class VmService : Service() {
                     )
                 }
                 inst.recordId = null
+                // 非 STOP 的收尾（崩溃、进程退出）也要补结束时间；重复调用不覆盖。
+                if (inst.session?.alive != true && inst.runningSince > 0L) finishRuntimeStats(inst.id)
                 if (action == STOP) endAuditSession(inst)
                 inst.busy.set(false)
                 if (action != STOP && inst.stopRequested.getAndSet(false) && !inst.deleted) {
@@ -710,6 +718,7 @@ class VmService : Service() {
                         }
                         // 崩溃也是一次会话的结束：收尾台账，否则这次日志永远不能淘汰。
                         endAuditSession(inst)
+                        finishRuntimeStats(inst.id)
                         inst.runningSince = 0L
                         inst.busy.set(false)
                         inst.microphone = false
@@ -733,6 +742,10 @@ class VmService : Service() {
     }
 
     /** 本次运行持续了多久（崩溃记录里带上，方便判断"跑到一半挂"还是"刚起来就挂"）。 */
+    private fun finishRuntimeStats(id: String) {
+        runCatching { registry.markSessionEnded(id) }.onFailure { Log.w(TAG, "记录会话结束时间失败", it) }
+    }
+
     private fun uptimeText(inst: Instance): String? {
         val since = inst.runningSince
         if (since <= 0L) return null
@@ -1042,6 +1055,7 @@ class VmService : Service() {
             putBoolean("frameReady", metrics[2] > 0 && metrics[16] == metrics[6])
             putLong("frames", metrics[1])
             putString("gpu", renderer?.description().orEmpty())
+            putLong("runningSince", if (session?.alive == true) inst.runningSince else 0L)
             putLong("uptimeSeconds", session?.uptimeSeconds ?: 0L)
             putBoolean("anyRunning", instances.values.any { it.session?.alive == true })
         }
@@ -1068,6 +1082,7 @@ class VmService : Service() {
                 inst.worker.execute {
                     try { inst.session?.close() }
                     catch (failure: Exception) { Log.e(TAG, "Session cleanup failed", failure) }
+                    finally { if (inst.runningSince > 0L && inst.session?.alive != true) finishRuntimeStats(inst.id) }
                 }
                 inst.worker.shutdown()
                 inst.diagnostics.shutdown()

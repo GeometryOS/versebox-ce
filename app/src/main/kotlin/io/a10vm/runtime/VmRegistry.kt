@@ -50,7 +50,7 @@ class VmRegistry private constructor(context: Context) {
          * **只许 ALTER TABLE 加列，禁止 DROP / 重建**：虚拟机的数据目录不可再生
          * （`docs/display-settings/05-数据库与统一连接.md` §2）。
          */
-        private const val DB_VERSION = 3
+        private const val DB_VERSION = 4
         private const val TABLE = "vm_instance"
         private const val META = "schema_meta"
         private const val PREF_MIGRATED = "migrated_from_prefs"
@@ -108,7 +108,10 @@ class VmRegistry private constructor(context: Context) {
                     rom_payload TEXT    NOT NULL DEFAULT '',
                     rom_source  TEXT    NOT NULL DEFAULT '',
                     created_at  INTEGER NOT NULL,
-                    updated_at  INTEGER NOT NULL
+                    updated_at  INTEGER NOT NULL,
+                    boot_at     INTEGER NOT NULL DEFAULT 0,
+                    session_started_at INTEGER NOT NULL DEFAULT 0,
+                    session_ended_at   INTEGER NOT NULL DEFAULT 0
                 )
                 """.trimIndent()
             )
@@ -122,6 +125,12 @@ class VmRegistry private constructor(context: Context) {
             if (oldVersion < 2) {
                 // v2：显示模式。默认空串 = 真机分辨率（竖屏），所以老实例不需要回填。
                 db.execSQL("ALTER TABLE $TABLE ADD COLUMN display_mode TEXT NOT NULL DEFAULT ''")
+            }
+            if (oldVersion < 4) {
+                // v4：运行统计。0 表示旧实例未记录，页面显示“未知”，不回填猜测值。
+                db.execSQL("ALTER TABLE $TABLE ADD COLUMN boot_at INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE $TABLE ADD COLUMN session_started_at INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE $TABLE ADD COLUMN session_ended_at INTEGER NOT NULL DEFAULT 0")
             }
             if (oldVersion < 3) {
                 // v3：ROM 的内容指纹与来源。默认空串 = 老实例「只记了 rom_id」，
@@ -250,7 +259,41 @@ class VmRegistry private constructor(context: Context) {
             windowDir = "$DIR_DEVICES/$id/native-window",
             romPayload = romPayload,
             romSource = romSource,
+            createdAt = System.currentTimeMillis(),
         )
+    }
+
+    /**
+     * 记录一次启动成功：写入启动时刻并开启会话。
+     *
+     * 与记录中心解耦：记录被清理之后，创建与启动时间仍然只看这张表。
+     */
+    fun markSessionStarted(id: String, atMillis: Long = System.currentTimeMillis()): Boolean = writeLock.withLock {
+        ensureMigratedLocked()
+        val values = ContentValues().apply {
+            put("boot_at", atMillis)
+            put("session_started_at", atMillis)
+            put("session_ended_at", 0L)
+            put("updated_at", atMillis)
+        }
+        val rows = db().update(TABLE, values, "id=?", arrayOf(id))
+        if (rows > 0) bumpRevision()
+        rows > 0
+    }
+
+    /**
+     * 记录会话结束。只补第一次结束时间，重复调用不会覆盖，
+     * 所以手动停止、崩溃收尾与进程退出都可以放心调用。
+     */
+    fun markSessionEnded(id: String, atMillis: Long = System.currentTimeMillis()): Boolean = writeLock.withLock {
+        ensureMigratedLocked()
+        val values = ContentValues().apply {
+            put("session_ended_at", atMillis)
+            put("updated_at", atMillis)
+        }
+        val rows = db().update(TABLE, values, "id=? AND session_started_at>0 AND session_ended_at=0", arrayOf(id))
+        if (rows > 0) bumpRevision()
+        rows > 0
     }
 
     fun delete(id: String): VmDevice? = writeLock.withLock {
@@ -489,6 +532,10 @@ class VmRegistry private constructor(context: Context) {
         // 列缺失只可能出现在"还没跑完 onUpgrade"的中间态：按旧实例（空串）读，不许崩。
         romPayload = getColumnIndex("rom_payload").let { index -> if (index < 0) "" else getString(index) },
         romSource = getColumnIndex("rom_source").let { index -> if (index < 0) "" else getString(index) },
+        createdAt = getColumnIndex("created_at").let { index -> if (index < 0) 0L else getLong(index) },
+        bootAt = getColumnIndex("boot_at").let { index -> if (index < 0) 0L else getLong(index) },
+        sessionStartedAt = getColumnIndex("session_started_at").let { index -> if (index < 0) 0L else getLong(index) },
+        sessionEndedAt = getColumnIndex("session_ended_at").let { index -> if (index < 0) 0L else getLong(index) },
     )
 
     private fun insert(device: VmDevice, nameKey: String? = null) {
@@ -506,8 +553,11 @@ class VmRegistry private constructor(context: Context) {
             put("display_mode", device.displayMode)
             put("rom_payload", device.romPayload)
             put("rom_source", device.romSource)
-            put("created_at", now)
+            put("created_at", device.createdAt)
             put("updated_at", now)
+            put("boot_at", device.bootAt)
+            put("session_started_at", device.sessionStartedAt)
+            put("session_ended_at", device.sessionEndedAt)
         }
         db().insertOrThrow(TABLE, null, values)
     }

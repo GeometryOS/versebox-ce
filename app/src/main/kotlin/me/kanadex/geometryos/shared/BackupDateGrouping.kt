@@ -2,10 +2,7 @@
 // Copyright (C) 2026 VerseBox contributors
 package me.kanadex.geometryos.shared
 
-import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 
 /*
  * Backup age buckets and display dates share Unix epoch milliseconds as input.
@@ -15,8 +12,6 @@ internal object BackupDateGrouping {
     enum class Group(val title: String) {
         TODAY("一天内"), WEEK("一周内"), MONTH("一个月内"), HALF_YEAR("半年内"), YEAR("一年内"), OLDER("更早"), UNKNOWN("未知")
     }
-
-    private val formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.ROOT)
 
     fun group(timestampMillis: Long?, nowMillis: Long): Group {
         if (timestampMillis == null || timestampMillis <= 0L) return Group.UNKNOWN
@@ -32,8 +27,8 @@ internal object BackupDateGrouping {
         }
     }
 
-    fun format(timestampMillis: Long?, zone: ZoneId): String = timestampMillis?.takeIf { it > 0L }
-        ?.let { formatter.withZone(zone).format(Instant.ofEpochMilli(it)) }.orEmpty()
+    // 与运行统计共用同一份时间格式，避免两个页面各自拼日期。
+    fun format(timestampMillis: Long?, zone: ZoneId): String = TimestampText.dateTime(timestampMillis, zone)
 
     private const val DAY = 24L * 60 * 60 * 1000
     private const val WEEK = 7L * DAY

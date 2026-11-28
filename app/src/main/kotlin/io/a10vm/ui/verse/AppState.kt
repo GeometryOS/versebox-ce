@@ -45,6 +45,7 @@ data class VmRuntime(
     val busy: Boolean = false,
     val windowReady: Boolean = false,
     val frameReady: Boolean = false,
+    val runningSince: Long = 0L,
     val frames: Long = 0,
     val bootSession: String = "",
     val bootSequence: Long = 0,
@@ -700,6 +701,7 @@ class AppState(private val context: Context) {
             stopping = data.getBoolean("stopping"),
             windowReady = data.getBoolean("windowReady"),
             frameReady = data.getBoolean("frameReady"),
+            runningSince = data.getLong("runningSince"),
             frames = data.getLong("frames"),
             bootSession = data.getString("bootSession").orEmpty(),
             bootSequence = data.getLong("bootSequence"),
@@ -710,7 +712,9 @@ class AppState(private val context: Context) {
         // 无条件替换：这份运行态里带着**画面进度**（frames / frameReady / uptime），
         // 每 250ms 必须让它流下去。以前试过"相等就 return"，结果启动页的进度被吞掉，
         // 表现为忽快忽慢（2026-11-15 维护者点名撤回）。
+        val previous = _runtimes.value[id]
         _runtimes.value = _runtimes.value + (id to runtime)
+        if (previous?.state != runtime.state && runtime.state in setOf("RUNNING", "IDLE", "ERROR")) refresh()
     }
 
     /** 手动删除记录（索引 + 归档一起删），供记录页调用。 */
