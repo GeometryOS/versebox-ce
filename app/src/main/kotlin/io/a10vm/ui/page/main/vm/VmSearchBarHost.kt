@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -33,6 +34,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.a10vm.ui.icons.AppIcons
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -55,7 +57,7 @@ internal fun VmSearchBarHost(
     expanded: Boolean,
     onExpandedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
-    results: @Composable ColumnScope.() -> Unit,
+    results: @Composable ColumnScope.(bottomPadding: Dp) -> Unit,
 ) {
     val barState = rememberContainedSearchBarState()
     val textState = rememberTextFieldState()
@@ -120,7 +122,9 @@ internal fun VmSearchBarHost(
                 WindowInsetsSides.Top + WindowInsetsSides.Horizontal,
             )
         },
-        content = { results() },
+        content = {
+            results(SearchBarDefaults.fullScreenWindowInsets.asPaddingValues().calculateBottomPadding())
+        },
     )
 }
 

@@ -6,6 +6,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -29,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.max
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.a10vm.runtime.RenameResult
 import io.a10vm.runtime.VmDevice
@@ -74,6 +78,9 @@ import top.yukonga.miuix.kmp.utils.PressFeedbackType
 import top.yukonga.miuix.kmp.window.WindowDialog
 import top.yukonga.miuix.kmp.window.WindowListPopup
 
+/** 悬浮底栏盖在页面之上，列表与搜索结果都要让出这块高度。 */
+private val VmListBottomBarInset = 88.dp
+
 /**
  * 虚拟机列表（Miuix 分支）。
  *
@@ -96,7 +103,7 @@ fun MiuixVmListPage(
     val preferences = rememberAppPreferences()
     val order by preferences.vmListOrder.collectAsStateWithLifecycle()
     var status by rememberSaveable(stateSaver = VmSearchStatusSaver) {
-        mutableStateOf(VmSearchStatus(label = "搜索虚拟机名称"))
+        mutableStateOf(VmSearchStatus(label = ""))
     }
     val query = status.query
     val searching = status.shouldExpand()
@@ -188,7 +195,7 @@ fun MiuixVmListPage(
             topBarActions = {
                 if (!searching) MiuixVmOrderMenu(order, preferences::setVmListOrder)
             },
-            bottomContentPadding = 88.dp,
+            bottomContentPadding = VmListBottomBarInset,
             content = {
                 if (!searching) cards()
             },
@@ -196,12 +203,14 @@ fun MiuixVmListPage(
         // 这一层始终组合：它靠 animateDpAsState 从折叠位置动画到顶部来推进状态机，
         // 只在展开时才组合就会"出生即终点"，动画不跑、完成回调不触发，结果区永远不出现。
         MiuixVmSearchSurface(status = status, onStatusChange = { status = it }) {
+            // 键盘高度从 WindowInsets.ime 取，列表底部至少让出这么多，否则最后一条被键盘压住。
+            val imeBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
             LazyColumn(
                 state = searchListState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
                     top = MiuixListMetrics.SectionGap,
-                    bottom = MiuixListMetrics.SectionGap,
+                    bottom = max(VmListBottomBarInset, imeBottom),
                 ),
                 verticalArrangement = Arrangement.spacedBy(MiuixListMetrics.SectionGap),
                 content = searchCards,

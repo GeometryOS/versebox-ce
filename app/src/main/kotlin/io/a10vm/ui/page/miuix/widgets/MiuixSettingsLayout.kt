@@ -3,7 +3,6 @@
 package io.a10vm.ui.page.miuix.widgets
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.RowScope
@@ -96,6 +95,8 @@ private val TitleInsideMargin = PaddingValues(
  * @param outerPadding 外层（Pager / 上级 Scaffold）给的 padding，只取其中的底部值。
  * @param showBackButton 二级页显示返回键。
  * @param bottomContentPadding 列表底部在 outerPadding 之上额外留的空（有悬浮底栏的页面传大一点，如 88.dp）。
+ * @param belowTopBar 顶栏内部下方的一条内容，挂进 [TopAppBar] 的 bottomContent，和顶栏共用一块背景表面。
+ * @param topBarActions 顶栏右侧动作。
  * @param floatingActionButton / @param snackbarHost 透传给 miuix Scaffold。
  * @param closeButton 左上角用「关闭 ×」而不是返回箭头（表单页用，配合 unsaved-changes 拦截）。
  * @param imePadding 表单页把 Scaffold 垫到键盘上方（`Modifier.imePadding()`）。
@@ -112,7 +113,6 @@ fun MiuixSettingsScaffold(
     imePadding: Boolean = false,
     topBarActions: @Composable RowScope.() -> Unit = {},
     belowTopBar: @Composable () -> Unit = {},
-    compactTopBar: Boolean = false,
     floatingActionButton: @Composable () -> Unit = {},
     snackbarHost: @Composable () -> Unit = {},
     /**
@@ -131,29 +131,27 @@ fun MiuixSettingsScaffold(
     Scaffold(
         modifier = if (imePadding) Modifier.imePadding() else Modifier,
         topBar = {
-            Column {
-                TopAppBar(
-                    modifier = Modifier.verseBoxMiuixBlurEffect(backdrop),
-                    color = backdrop.getMiuixAppBarColor(),
-                    title = title,
-                    scrollBehavior = scrollBehavior.takeUnless { compactTopBar },
-                    navigationIcon = when {
-                        closeButton -> {
-                            { MiuixBackButton(icon = AppMiuixIcons.Close, onClick = { navigator.pop() }) }
-                        }
+            TopAppBar(
+                modifier = Modifier.verseBoxMiuixBlurEffect(backdrop),
+                color = backdrop.getMiuixAppBarColor(),
+                title = title,
+                scrollBehavior = scrollBehavior,
+                navigationIcon = when {
+                    closeButton -> {
+                        { MiuixBackButton(icon = AppMiuixIcons.Close, onClick = { navigator.pop() }) }
+                    }
 
-                        showBackButton -> {
-                            { MiuixBackButton(onClick = { navigator.pop() }) }
-                        }
+                    showBackButton -> {
+                        { MiuixBackButton(onClick = { navigator.pop() }) }
+                    }
 
-                        else -> {
-                            {}
-                        }
-                    },
-                    actions = topBarActions,
-                )
-                belowTopBar()
-            }
+                    else -> {
+                        {}
+                    }
+                },
+                actions = topBarActions,
+                bottomContent = belowTopBar,
+            )
         },
         floatingActionButton = floatingActionButton,
         snackbarHost = snackbarHost,

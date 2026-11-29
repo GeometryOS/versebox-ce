@@ -2,6 +2,7 @@
 // Copyright (C) 2026 VerseBox contributors
 package io.a10vm.ui.page.main.vm
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -52,6 +53,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -197,17 +199,22 @@ fun VmListPage(
         modifier = Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
         topBar = {
-            Column {
+            // 顶栏与搜索框共用一块表面：模糊与底色都挂在这一列的容器上，AppBar 自己保持透明，
+            // 否则顶部会分成两块，搜索框落在顶栏表面之外。
+            Column(
+                modifier = Modifier
+                    .verseBoxMaterial3BlurEffect(backdrop)
+                    .background(backdrop.getMaterial3AppBarColor()),
+            ) {
                 LargeFlexibleTopAppBar(
-                    modifier = Modifier.verseBoxMaterial3BlurEffect(backdrop),
                     windowInsets = TopAppBarDefaults.windowInsets.add(WindowInsets(left = 12.dp)),
                     title = { Text(title) },
                     actions = { VmOrderMenu(order, preferences::setVmListOrder) },
                     scrollBehavior = scrollBehavior,
                     colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = backdrop.getMaterial3AppBarColor(),
+                        containerColor = Color.Transparent,
                         titleContentColor = MaterialTheme.colorScheme.onBackground,
-                        scrolledContainerColor = backdrop.getMaterial3AppBarColor(),
+                        scrolledContainerColor = Color.Transparent,
                     ),
                 )
                 VmSearchBarHost(
@@ -216,11 +223,12 @@ fun VmListPage(
                     expanded = searching,
                     onExpandedChange = { searching = it },
                     modifier = Modifier.fillMaxWidth(),
-                ) {
+                ) { bottomPadding ->
+                    // 展开层是对话框，底部安全区（含输入法）由这里补给列表，否则最后一条会被键盘压住。
                     LazyColumn(
                         state = searchListState,
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
+                        contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp + bottomPadding),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         content = searchCards,
                     )
