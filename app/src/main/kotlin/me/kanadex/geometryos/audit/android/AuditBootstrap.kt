@@ -3,16 +3,23 @@
 package me.kanadex.geometryos.audit.android
 
 import android.content.Context
+import android.util.Log
+import io.a10vm.ui.settings.AppPreferences
 import me.kanadex.geometryos.audit.AuditEngine
 import me.kanadex.geometryos.audit.DefaultAuditEngine
+import me.kanadex.geometryos.audit.DeviceLayout
+import me.kanadex.geometryos.audit.LogBufferCapacity
+import me.kanadex.geometryos.audit.LogBufferStore
 import me.kanadex.geometryos.audit.model.AuditEvent
 import me.kanadex.geometryos.audit.model.AuditPolicy
+import me.kanadex.geometryos.audit.model.SessionId
 import me.kanadex.geometryos.audit.port.AuditClock
 import java.io.File
 import java.util.concurrent.Executors
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.launch
 
 /**
  * 进程内审计引擎的单例装配（docs/log-audit/04 §2 的最后一项）。
@@ -27,13 +34,17 @@ object AuditBootstrap {
     private const val TAG = "A10VM_AUDIT"
     private const val AUDIT_DIR = "audit"
     private const val AUDIT_LOG = "audit.log"
+    private const val BUFFER_DIR = "logbuf"
 
     private class Components(
+        val filesDir: String,
         val fs: AndroidAuditFileSystem,
         val clock: AuditClock,
         val store: AuditPolicyStore,
         val sink: AuditEventFile,
         val engine: AuditEngine,
+        val buffers: LogBufferStore,
+        val capture: GuestLogCapture,
     )
 
     @Volatile private var components: Components? = null
@@ -69,8 +80,17 @@ object AuditBootstrap {
         }
     }
 
-    private fun components(context: Context): Components = components ?: synchronized(this) {
-        components ?: create(context.applicationContext).also { components = it }
+    /**
+     * 进程内单例。夹具与真机都会换 filesDir，换了就重建，
+     * 否则测试之间会互相读到对方的缓冲与归档索引。
+     */
+    private fun components(context: Context): Components {
+        val app = context.applicationContext
+        val root = app.filesDir.absolutePath
+        components?.takeIf { it.filesDir == root }?.let { return it }
+        return synchronized(this) {
+            components?.takeIf { it.filesDir == root } ?: create(app).also { components = it }
+        }
     }
 
     private fun create(context: Context): Components {
@@ -84,6 +104,59 @@ object AuditBootstrap {
         val logPath = File(File(context.filesDir, AUDIT_DIR), AUDIT_LOG).absolutePath
         val sink = AuditEventFile(fs, clock, logPath) { store.read().auditLogBytesCap }
         val engine = DefaultAuditEngine(fs, clock, sink) { store.read() }
-        return Components(fs, clock, store, sink, engine)
+        val buffers = LogBufferStore(
+            fs = fs,
+            baseDir = File(context.filesDir, BUFFER_DIR).absolutePath,
+            capacityProvider = { AppPreferences.get(context).logBufferCapacity.value.bytes },
+        )
+        return Components(
+            filesDir = context.filesDir.absolutePath,
+            fs = fs,
+            clock = clock,
+            store = store,
+            sink = sink,
+            engine = engine,
+            buffers = buffers,
+            capture = GuestLogCapture(fs, buffers),
+        )
+    }
+
+    /** 各通道缓冲的唯一入口；记录采集与手动收集都从这里拿。 */
+    fun logBuffers(context: Context): LogBufferStore = components(context).buffers
+
+    /**
+     * 会话开始：缓冲换成本次会话的目录，客体日志泵从这一刻开始读增量。
+     * 上一轮的缓冲目录在 [LogBufferStore.beginSession] 里删掉，磁盘占用不会随运行次数增长。
+     */
+    fun beginCapture(context: Context, layout: DeviceLayout, session: SessionId) {
+        val parts = components(context)
+        runCatching {
+            parts.buffers.beginSession(layout.vmId, session)
+            parts.capture.begin(layout.vmId, layout.runtimeDir)
+        }.onFailure { Log.w(TAG, "客体日志捕获启动失败：" + it.message) }
+    }
+
+    fun endCapture(context: Context, vmId: String) {
+        runCatching { components(context).capture.end(vmId) }
+            .onFailure { Log.w(TAG, "客体日志捕获收尾失败：" + it.message) }
+    }
+
+    /** 归档前补一次增量，避免最后几行落在缓冲外面。 */
+    fun flushGuestLogs(context: Context, vmId: String) {
+        runCatching { components(context).capture.flush(vmId) }
+            .onFailure { Log.w(TAG, "客体日志补读失败：" + it.message) }
+    }
+
+    /** 虚拟机删除：缓冲目录、会话态与在跑的泵一并丢掉。 */
+    fun forgetVm(context: Context, vmId: String) {
+        val parts = components(context)
+        parts.capture.end(vmId)
+        parts.buffers.remove(vmId)
+    }
+
+    /** 设置页改了容量：在审计自己的线程上收缩已有缓冲，不在主线程搬文件。 */
+    fun applyCapacity(context: Context, value: LogBufferCapacity) {
+        val parts = components(context)
+        scope.launch { runCatching { parts.buffers.setCapacity(value.bytes) } }
     }
 }

@@ -22,8 +22,10 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.launch
+import me.kanadex.geometryos.audit.BufferDump
+import me.kanadex.geometryos.audit.LogChannel
 import me.kanadex.geometryos.audit.OperationLogText
-import me.kanadex.geometryos.audit.RecentLogBuffers
+import me.kanadex.geometryos.audit.policy.SnapshotPlan
 
 /**
  * 把一次操作「归档成一条记录」的采集器。
@@ -42,7 +44,8 @@ object RecordCollector {
     private const val TAG = "A10VM_RECORDS"
     private const val MAX_RUNTIME_OPERATION_LOG_BYTES = 512 * 1024
     private val operationSequences = java.util.concurrent.ConcurrentHashMap<Long, java.util.concurrent.atomic.AtomicInteger>()
-    internal val recentLogs = RecentLogBuffers()
+    /** 关键流被上限裁过的记录：归档时要在清单里标出来，不许静默少一截。 */
+    private val keyLogTrimmed = java.util.concurrent.ConcurrentHashMap<Long, Boolean>()
     private val liveChanges = MutableSharedFlow<Long>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     internal val operationChanges = liveChanges.asSharedFlow()
     private val pendingMetaArchives = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.ConcurrentLinkedQueue<Job>>()
@@ -72,15 +75,42 @@ object RecordCollector {
     ) {
         runCatching {
             file.parentFile?.mkdirs()
-            val frame = OperationLogText.event(
+            val line = OperationLogText.event(
                 System.currentTimeMillis(), recordId, sequence, stage, event, message, failure,
-            ).toByteArray(Charsets.UTF_8)
-            val channel = if (stage == "startup") RecentLogBuffers.Channel.STARTUP else RecentLogBuffers.Channel.OPERATION
-            recentLogs.resize(AppPreferences.get(context).logBufferCapacity.value)
-            recentLogs.append(vmId, channel, frame)
-            if (file.length() < MAX_RUNTIME_OPERATION_LOG_BYTES) file.appendBytes(frame)
+            )
+            val channel = if (stage == "startup") LogChannel.STARTUP else LogChannel.OPERATION
+            AuditBootstrap.logBuffers(context).append(vmId, channel, line)
+            appendBounded(file, recordId, line.toByteArray(Charsets.UTF_8))
             liveChanges.tryEmit(recordId)
         }.onFailure { Log.w(TAG, "操作日志写入失败 record=$recordId stage=$stage", it) }
+    }
+
+    /**
+     * 关键流落盘有上限，写满之后只保留尾部。
+     *
+     * 旧实现是"到 512 KiB 就不再追加"：文件停在半空，归档里那条关键日志比详情里看到的少一截，
+     * 而且没有任何标记。现在改成取尾，并把裁剪记在 [keyLogTrimmed] 里，收尾写进清单。
+     */
+    private fun appendBounded(file: File, recordId: Long, frame: ByteArray) {
+        if (file.length() + frame.size > MAX_RUNTIME_OPERATION_LOG_BYTES) {
+            trimToTail(file, MAX_RUNTIME_OPERATION_LOG_BYTES.toLong() / 2)
+            keyLogTrimmed[recordId] = true
+        }
+        file.appendBytes(frame)
+    }
+
+    /** 只保留最后 [keepBytes] 字节，并从整行开始，归档里的关键日志不能从半行起头。 */
+    private fun trimToTail(file: File, keepBytes: Long) {
+        val length = file.length()
+        if (length <= keepBytes) return
+        val bytes = java.io.RandomAccessFile(file, "r").use { input ->
+            input.seek(length - keepBytes)
+            val buffer = ByteArray(keepBytes.toInt())
+            input.readFully(buffer)
+            buffer
+        }
+        val firstBreak = bytes.indexOfFirst { it == '\n'.code.toByte() }
+        file.writeBytes(if (firstBreak < 0) ByteArray(0) else bytes.copyOfRange(firstBreak + 1, bytes.size))
     }
 
     fun appendOperation(
@@ -156,7 +186,6 @@ object RecordCollector {
         startedAt: Long = System.currentTimeMillis(),
         operationEvents: List<String> = emptyList(),
         failure: Throwable? = null,
-        buffers: Map<RecentLogBuffers.Channel, RecentLogBuffers.Snapshot> = emptyMap(),
     ) {
         if (!enabled(context)) return
         runCatching {
@@ -185,7 +214,7 @@ object RecordCollector {
             val id = store.insert(values)
             if (id > 0L) {
                 val job = AuditBootstrap.scope.launch(Dispatchers.IO) {
-                    archiveMetaOperation(context.applicationContext, id, vmId, kind, status, startedAt, detail, operationEvents, failure, buffers)
+                    archiveMetaOperation(context.applicationContext, id, vmId, kind, status, startedAt, detail, operationEvents, failure)
                 }
                 pendingMetaArchives.getOrPut(vmId) { java.util.concurrent.ConcurrentLinkedQueue() }.add(job)
             }
@@ -203,7 +232,6 @@ object RecordCollector {
         detail: String,
         events: List<String>,
         failure: Throwable?,
-        buffers: Map<RecentLogBuffers.Channel, RecentLogBuffers.Snapshot>,
     ) {
         val recordsDir = File(context.filesDir, "records")
         val source = File(recordsDir, ".operation-$id")
@@ -233,7 +261,6 @@ object RecordCollector {
                     targetDir = target.absolutePath,
                     roots = listOf(ScanRoot(source.absolutePath, "")),
                     expected = listOf("operation.log"),
-                    buffers = buffers,
                 ),
             )
             when (result) {
@@ -273,7 +300,8 @@ object RecordCollector {
         status: RecordStatus,
         detail: String,
         session: SessionId = SessionId.Legacy,
-        buffers: Map<RecentLogBuffers.Channel, RecentLogBuffers.Snapshot> = emptyMap(),
+        /** 调用方已经取过快照时传进来，省一次最多 16 MB 的重读；null 表示现在取。 */
+        dump: BufferDump? = null,
     ) {
         if (recordId == null || recordId <= 0) return
         runCatching {
@@ -281,12 +309,20 @@ object RecordCollector {
             val record = store.find(recordId) ?: return@runCatching
             appendOperation(context, recordId, device, "operation", status.name.lowercase(), detail)
             val pending = pendingOperationLog(context, recordId)
+            AuditBootstrap.flushGuestLogs(context, device.id)
+            val buffers = dump ?: AuditBootstrap.logBuffers(context).snapshot(device.id)
+            val keyTruncated = if (keyLogTrimmed.remove(recordId) == true) {
+                SnapshotPlan.byteLabel(MAX_RUNTIME_OPERATION_LOG_BYTES.toLong() / 2)
+            } else {
+                null
+            }
             val baseRequest = AuditIndex.archiveRequest(context, device, recordId, session, kind, status)
             val request = baseRequest.copy(
                 roots = baseRequest.roots.takeUnless { kind == RecordKind.COLLECT_LOGS }.orEmpty() +
                     ScanRoot(pending.parentFile!!.absolutePath, "key/"),
                 expected = listOf("key/operation.log") + baseRequest.expected.filter { it != "operation.log" },
                 buffers = buffers,
+                keyTruncated = keyTruncated,
             )
             val result = AuditBootstrap.engine(context).archive(request)
             val archiveFailure = when (result) {
@@ -340,13 +376,23 @@ object RecordCollector {
         }.onFailure { Log.w(TAG, "RECORD_END 失败：${it.message}") }
     }
 
+    /**
+     * 手动收集：把此刻各通道缓冲里还活着的内容原样落成一条记录。
+     *
+     * 只取缓冲，不重新扫描实例目录，所以"收集"与"当时缓冲区里有什么"永远一致；
+     * 客体通道也在里面（system/app），不再只有宿主事件。
+     */
     suspend fun collectRecent(context: Context, device: VmDevice, rom: RomSpec?): VmRecord {
-        recentLogs.resize(AppPreferences.get(context).logBufferCapacity.value)
-        val buffers = recentLogs.snapshot(device.id)
+        AuditBootstrap.flushGuestLogs(context, device.id)
+        val buffers = AuditBootstrap.logBuffers(context).snapshot(device.id)
         val kind = RecordKind.COLLECT_LOGS
         val id = checkNotNull(begin(context, device, rom, kind)) { "记录采集未开启或无法创建记录" }
-        val detail = if (buffers.isEmpty()) "当前实例没有可收集的宿主日志" else "已收集当前实例宿主日志"
-        finish(context, id, device, kind, RecordStatus.SUCCESS, detail, buffers = buffers)
+        val detail = if (buffers.isEmpty) {
+            "当前实例缓冲区里没有可收集的日志"
+        } else {
+            "已收集当前实例缓冲区日志（" + buffers.describe() + "）"
+        }
+        finish(context, id, device, kind, RecordStatus.SUCCESS, detail, dump = buffers)
         val record = checkNotNull(RecordStore.get(context).find(id))
         check(record.status == RecordStatus.SUCCESS) { record.failure ?: "日志归档未完成" }
         return record

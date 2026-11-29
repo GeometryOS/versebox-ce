@@ -71,30 +71,27 @@ class ArchiveWriterTest {
     }
 
     @Test
-    fun `snapshot retains only surviving frames from the selected instance and channel`() {
-        val capacity = LogBufferCapacity.K256
-        val buffers = RecentLogBuffers(capacity)
-        val channel = RecentLogBuffers.Channel.OPERATION
-        val frameBytes = capacity.bytes / 4
-        repeat(8) { index -> buffers.append("first", channel, ByteArray(frameBytes) { index.toByte() }) }
-        buffers.append("second", channel, byteArrayOf(42))
-        buffers.append("first", RecentLogBuffers.Channel.STARTUP, byteArrayOf(43))
-        val snapshot = buffers.snapshot("first").getValue(channel)
-        assertEquals(capacity.bytes, snapshot.bytes)
-        assertEquals(4L, snapshot.evictedEntries)
-        buffers.append("first", channel, ByteArray(frameBytes) { 8 })
-        val output = java.io.ByteArrayOutputStream()
-        snapshot.writeTo(output)
-        val bytes = output.toByteArray()
-        assertEquals(listOf(4, 5, 6, 7), bytes.asList().chunked(frameBytes).map { it.first().toInt() })
-        assertEquals(1, buffers.snapshot("second").getValue(channel).bytes)
-        assertEquals(1, buffers.snapshot("first").getValue(RecentLogBuffers.Channel.STARTUP).bytes)
-        val archive = writer.write(request().copy(roots = emptyList(), expected = emptyList(),
-            buffers = mapOf(channel to snapshot)), policy.copy(recordBytesBudget = capacity.bytes.toLong())) as ArchiveResult.Success
-        assertTrue(archive.manifest.complete)
-        assertTrue(bytes.contentEquals(fs.text("/records/1793740665036/73/buffers/operation.log")!!.toByteArray()))
-    }
+    fun `buffer dump is written verbatim and counted in the manifest`() {
+        val buffers = LogBufferStore(fs, "/logbuf") { LogBufferCapacity.K256.bytes }
+        buffers.beginSession("first", SessionId("s1"))
+        val line = "[2026-01-01T00:00:00.000Z] [host/operation] [record=73 seq=1] [LAUNCH/accepted] 操作已登记\n"
+        repeat(4) { buffers.append("first", LogChannel.OPERATION, line) }
+        val dump = buffers.snapshot("first")
+        val archive = writer.write(
+            request().copy(roots = emptyList(), expected = emptyList(), buffers = dump),
+            policy.copy(recordBytesBudget = 1L),
+        ) as ArchiveResult.Success
 
+        assertEquals(
+            dump.channels.getValue(LogChannel.OPERATION).text,
+            fs.text("/records/1793740665036/73/buffers/operation.log"),
+        )
+        val entry = archive.manifest.files.single { it.path == "buffers/operation.log" }
+        assertEquals(entry.bytes, entry.stored)
+        // 缓冲预算与原文预算互不挤占：原文预算只剩 1 字节也要写全缓冲。
+        assertTrue(archive.manifest.complete)
+        assertEquals(0L, archive.manifest.buffers.single().evictedBytes)
+    }
     @Test
     fun `rename failure leaves no half snapshot`() {
         seed()

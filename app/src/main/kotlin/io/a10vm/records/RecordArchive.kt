@@ -56,7 +56,7 @@ object RecordArchive {
                     truncated = recorded?.truncated,
                 )
             }
-            .filter { it.path.startsWith("key/") == key }
+            .filter { isKeyPath(it.path) == key }
             .sortedBy { it.path }
             .toList()
     }
@@ -68,6 +68,10 @@ object RecordArchive {
         if (!file.isFile) return null
         return runCatching { ManifestJson.decode(file.readText()) }.getOrNull()
     }
+
+    /** 关键日志是本次操作自己的流与缓冲快照；其余路径属于原文快照。 */
+    private fun isKeyPath(path: String): Boolean =
+        path.startsWith("key/") || path.startsWith("buffers/")
 
     /** 记录详情页要的完整性结论：页面只渲染它。 */
     fun evidence(context: Context, record: VmRecord): RecordEvidence {

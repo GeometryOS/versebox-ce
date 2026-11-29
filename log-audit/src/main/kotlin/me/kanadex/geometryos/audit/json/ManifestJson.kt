@@ -1,6 +1,7 @@
 package me.kanadex.geometryos.audit.json
 
 import me.kanadex.geometryos.audit.model.ArchiveManifest
+import me.kanadex.geometryos.audit.model.ManifestBuffer
 import me.kanadex.geometryos.audit.model.ManifestFile
 import me.kanadex.geometryos.audit.model.ManifestMissing
 import me.kanadex.geometryos.audit.model.SessionId
@@ -48,6 +49,18 @@ object ManifestJson {
                     })
                 }
             })
+            put("buffers", buildJsonArray {
+                for (item in manifest.buffers) {
+                    add(buildJsonObject {
+                        put("path", JsonPrimitive(item.path))
+                        put("bytes", JsonPrimitive(item.bytes))
+                        put("stored", JsonPrimitive(item.stored))
+                        put("evictedBytes", JsonPrimitive(item.evictedBytes))
+                        put("oversizedEntries", JsonPrimitive(item.oversizedEntries))
+                        item.truncated?.let { put("truncated", JsonPrimitive(it)) }
+                    })
+                }
+            })
         }
         return json.toString()
     }
@@ -79,6 +92,17 @@ object ManifestJson {
                 reason = obj.string("reason").orEmpty(),
             )
         }.orEmpty()
+        val buffers = (root["buffers"] as? JsonArray)?.mapNotNull { item ->
+            val obj = item as? JsonObject ?: return@mapNotNull null
+            ManifestBuffer(
+                path = obj.string("path") ?: return@mapNotNull null,
+                bytes = obj.long("bytes") ?: 0L,
+                stored = obj.long("stored") ?: 0L,
+                evictedBytes = obj.long("evictedBytes") ?: 0L,
+                oversizedEntries = obj.long("oversizedEntries") ?: 0L,
+                truncated = obj.string("truncated"),
+            )
+        }.orEmpty()
         val complete = (root["complete"] as? JsonPrimitive)?.content?.toBooleanStrictOrNull() ?: false
         return ArchiveManifest(
             recordId = recordId,
@@ -89,6 +113,7 @@ object ManifestJson {
             createdAt = createdAt,
             files = files,
             missing = missing,
+            buffers = buffers,
             complete = complete,
             schema = ArchiveManifest.SCHEMA,
         )

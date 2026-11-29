@@ -110,6 +110,13 @@ object SnapshotPlan {
         return SnapshotPlanResult(copies, missing)
     }
 
+    /** `tail@256KiB` 这类标签，单位按数值大小自动选。 */
+    fun byteLabel(bytes: Long): String = when {
+        bytes >= 1024 * 1024 -> "tail@" + bytes / (1024 * 1024) + "MB"
+        bytes >= 1024 -> "tail@" + bytes / 1024 + "KiB"
+        else -> "tail@" + bytes + "B"
+    }
+
     /** `tail@2MB` —— 归档清单与 UI 徽章都读这一个字符串。 */
     fun tailLabel(fileTailBytes: Long): String {
         val mega = fileTailBytes / (1024 * 1024)

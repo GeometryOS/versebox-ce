@@ -6,6 +6,7 @@ import me.kanadex.geometryos.audit.model.ArchiveOutcome
 import me.kanadex.geometryos.audit.model.AuditEvent
 import me.kanadex.geometryos.audit.model.AuditEventKind
 import me.kanadex.geometryos.audit.model.AuditPolicy
+import me.kanadex.geometryos.audit.model.ManifestBuffer
 import me.kanadex.geometryos.audit.model.ManifestFile
 import me.kanadex.geometryos.audit.model.ManifestMissing
 import me.kanadex.geometryos.audit.model.SessionId
@@ -31,7 +32,10 @@ data class ArchiveRequest(
     val roots: List<ScanRoot>,
     /** 明确"本应存在"的归档内路径，缺了要写 missing。 */
     val expected: List<String> = listOf("startup-events.log"),
-    val buffers: Map<RecentLogBuffers.Channel, RecentLogBuffers.Snapshot> = emptyMap(),
+    /** 本次操作期间各通道缓冲区的内容，归档写成 buffers/<channel>。 */
+    val buffers: BufferDump = BufferDump(0),
+    /** `key/operation.log` 因上限被裁过时的说明，null 表示没裁过。 */
+    val keyTruncated: String? = null,
 )
 
 sealed interface ArchiveResult {
@@ -101,19 +105,42 @@ class ArchiveWriter(
                 path = copy.stored,
                 bytes = copy.bytes,
                 stored = stored,
-                truncated = copy.truncated,
+                truncated = copy.truncated ?: request.keyTruncated?.takeIf { copy.stored == "key/operation.log" },
             )
         }
 
-        for ((channel, snapshot) in request.buffers) {
+        for (channel in request.buffers.failed) {
+            missing += ManifestMissing("buffers/" + channel.fileName, "buffer_unreadable")
+        }
+        // 缓冲预算等于通道数乘单通道容量，也就是缓冲自身的上限：缓冲能装多少就能归档多少，
+        // 不与原文快照的 12 MiB 互相挤占。只有容量被中途调小、盘上残留更旧的段时才取尾。
+        val bufferBudget = request.buffers.capacityBytes.toLong() * LogChannel.entries.size
+        var bufferPool = bufferBudget
+        val present = LogChannel.entries.filter { (request.buffers.channels[it]?.bytes ?: 0) > 0 }
+        val bufferEntries = ArrayList<ManifestBuffer>(present.size)
+        present.forEachIndexed { index, channel ->
+            val snapshot = request.buffers.channels.getValue(channel)
+            val share = bufferPool / (present.size - index)
+            val take = minOf(snapshot.bytes.toLong(), share)
+            bufferPool -= take
+            val kept = if (take >= snapshot.bytes) snapshot else snapshot.tail(take.toInt())
             val path = "buffers/" + channel.fileName
-            val stored = runCatching { fs.writeSnapshot("$tmp/$path", snapshot) }.getOrElse {
-                missing += ManifestMissing(path, "copy_failed: ${it.message.orEmpty().take(120)}")
-                -1L
+            val failure = runCatching { fs.writeText("$tmp/$path", kept.text) }.exceptionOrNull()
+            if (failure != null) {
+                missing += ManifestMissing(path, "copy_failed: " + failure.message.orEmpty().take(120))
             }
-            if (stored == snapshot.bytes.toLong()) {
-                files += ManifestFile(path, stored, stored, null)
-            } else if (stored >= 0) missing += ManifestMissing(path, "snapshot_size_mismatch")
+            val truncated = if (kept.bytes < snapshot.bytes) SnapshotPlan.byteLabel(kept.bytes.toLong()) else null
+            bufferEntries += ManifestBuffer(
+                path = path,
+                bytes = snapshot.bytes.toLong(),
+                stored = if (failure == null) kept.bytes.toLong() else 0L,
+                evictedBytes = snapshot.evictedBytes,
+                oversizedEntries = snapshot.oversizedEntries,
+                truncated = truncated,
+            )
+            if (failure == null) {
+                files += ManifestFile(path, snapshot.bytes.toLong(), kept.bytes.toLong(), truncated)
+            }
         }
 
         val manifest = ArchiveManifest(
@@ -125,6 +152,7 @@ class ArchiveWriter(
             createdAt = clock.now(),
             files = files,
             missing = missing,
+            buffers = bufferEntries,
             complete = missing.isEmpty() && files.all { it.truncated == null },
         )
         return runCatching {

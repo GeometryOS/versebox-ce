@@ -30,6 +30,17 @@ object OperationLogText {
         failure?.let { appendBlock(prefix, it.stackTraceToString(), STACK_LIMIT, continuation = true) }
     }
 
+    /** 控制字符与双向覆盖字符会破坏行式阅读，统一换成替换符，其余字符原样保留。 */
+    fun sanitizeLine(value: String): String {
+        if (value.none(::isBreaking)) return value
+        val builder = StringBuilder(value.length)
+        for (char in value) builder.append(if (isBreaking(char)) '\uFFFD' else char)
+        return builder.toString()
+    }
+
+    private fun isBreaking(char: Char): Boolean =
+        (char.isISOControl() && char != '\t') || Character.getType(char) == Character.FORMAT.toInt()
+
     private fun StringBuilder.appendBlock(
         prefix: String,
         value: String,
@@ -40,9 +51,7 @@ object OperationLogText {
         value.take(end).lineSequence().forEachIndexed { index, line ->
             append(prefix)
             if (index > 0 || continuation) append("| ")
-            line.forEach { char ->
-                append(if ((char.isISOControl() && char != '\t') || Character.getType(char) == Character.FORMAT.toInt()) '\uFFFD' else char)
-            }
+            append(sanitizeLine(line))
             append('\n')
         }
         if (value.length > end) append(prefix).appendLine("| …（后续内容已截断）")

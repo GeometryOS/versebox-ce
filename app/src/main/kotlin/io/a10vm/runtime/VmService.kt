@@ -625,7 +625,7 @@ class VmService : Service() {
                     )
                 }
                 inst.recordId = null
-                if (inst.deleted) RecordCollector.recentLogs.remove(inst.id)
+                if (inst.deleted) AuditBootstrap.forgetVm(this, inst.id)
                 // 非 STOP 的收尾（崩溃、进程退出）也要补结束时间；重复调用不覆盖。
                 if (inst.session?.alive != true && inst.runningSince > 0L) finishRuntimeStats(inst.id)
                 if (action == STOP) endAuditSession(inst)
@@ -973,6 +973,8 @@ class VmService : Service() {
         AuditBootstrap.scope.launch {
             runCatching { AuditBootstrap.engine(this@VmService).onSessionBegin(layout, session) }
                 .onFailure { Log.w(TAG, "审计会话开始失败：${it.message}") }
+            // 缓冲换成本次会话的目录，客体日志泵从这里开始读增量。
+            AuditBootstrap.beginCapture(this@VmService, layout, session)
         }
     }
 
@@ -984,6 +986,7 @@ class VmService : Service() {
         AuditBootstrap.scope.launch {
             runCatching { AuditBootstrap.engine(this@VmService).onSessionEnd(layout, session) }
                 .onFailure { Log.w(TAG, "审计会话收尾失败：${it.message}") }
+            AuditBootstrap.endCapture(this@VmService, inst.device.id)
             AuditIndex.maintain(this@VmService, AuditTrigger.SESSION_END, liveSessions())
         }
     }

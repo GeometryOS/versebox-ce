@@ -139,6 +139,8 @@ object AuditIndex {
             RecordStore.get(context).delete(report.deletedRecords)
             Log.i(TAG, "归档淘汰收尾：删索引 ${report.deletedRecords.size} 条")
         }
+        // 已经删掉的虚拟机不会再有人来收缓冲，顺手清掉它那一份。
+        AuditBootstrap.logBuffers(context).prune(layouts(context).mapTo(HashSet()) { it.vmId })
         report
     }.onFailure { Log.w(TAG, "maintain 失败：${it.message}") }.getOrNull()
 

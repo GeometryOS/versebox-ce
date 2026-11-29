@@ -86,13 +86,6 @@ class AndroidAuditFileSystem : AuditFileSystem {
         }
     }
 
-    override fun writeSnapshot(path: String, snapshot: me.kanadex.geometryos.audit.RecentLogBuffers.Snapshot): Long {
-        val file = File(path)
-        file.parentFile?.mkdirs()
-        file.outputStream().buffered().use(snapshot::writeTo)
-        return file.length()
-    }
-
     override fun writeText(path: String, text: String) {
         val file = File(path)
         file.parentFile?.mkdirs()
@@ -120,6 +113,25 @@ class AndroidAuditFileSystem : AuditFileSystem {
             }
         }
         return String(buffer, 0, read, Charsets.UTF_8)
+    }
+
+    override fun readFrom(path: String, offset: Long, maxBytes: Int): ByteArray {
+        val file = File(path)
+        if (!file.isFile || offset < 0L || maxBytes <= 0) return ByteArray(0)
+        val length = file.length()
+        if (offset >= length) return ByteArray(0)
+        val size = minOf(length - offset, maxBytes.toLong()).toInt()
+        val buffer = ByteArray(size)
+        RandomAccessFile(file, "r").use { input ->
+            input.seek(offset)
+            var read = 0
+            while (read < size) {
+                val count = input.read(buffer, read, size - read)
+                if (count <= 0) break
+                read += count
+            }
+            return if (read == size) buffer else buffer.copyOf(read)
+        }
     }
 
     override fun rename(from: String, to: String): Boolean {

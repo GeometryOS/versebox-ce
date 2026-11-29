@@ -73,17 +73,25 @@ class LogViewModel(
         scope.launch {
             var offset = 0L
             var finished = false
+            var current: java.io.File? = null
             merge(store.changes, RecordCollector.operationChanges.filter { it == recordId })
                 .onStart { emit(0L) }
                 .collect {
                     if (finished) return@collect
-                    val current = _state.value
+                    val shown = _state.value
                     val loaded = withContext(Dispatchers.IO) {
                         val record = store.find(recordId) ?: return@withContext LogState(text = "记录不存在")
                         val live = record.status == RecordStatus.RUNNING
                         val archive = RecordArchive.hasArchive(context, record)
                         val source = RecordArchive.operationLog(context, record)
-                        if (source == null) return@withContext current.copy(live = live, canShare = archive)
+                            ?: return@withContext shown.copy(live = live, canShare = archive)
+                        // 归档落盘后数据源从 .live 换成归档文件，文件也会因为取尾变短。
+                        // 偏移不跟着重置就会落在新文件之外，末批日志永远读不出来。
+                        val restart = current?.absolutePath != source.absolutePath || source.length() < offset
+                        if (restart) {
+                            current = source
+                            offset = 0L
+                        }
                         val batch = runCatching {
                             RandomAccessFile(source, "r").use { input ->
                                 input.seek(offset)
@@ -95,9 +103,15 @@ class LogViewModel(
                                     String(bytes, 0, end, Charsets.UTF_8).dropLast(1).split('\n')
                                 }
                             }
-                        }.getOrElse { return@withContext current.copy(message = "读取失败：" + it.message) }
+                        }.getOrElse { return@withContext shown.copy(message = "读取失败：" + it.message) }
                         finished = !live
-                        current.copy(text = "", lines = current.lines + batch, live = live, canShare = archive, message = null)
+                        shown.copy(
+                            text = "",
+                            lines = if (restart) batch else shown.lines + batch,
+                            live = live,
+                            canShare = archive,
+                            message = null,
+                        )
                     }
                     _state.value = loaded
                 }

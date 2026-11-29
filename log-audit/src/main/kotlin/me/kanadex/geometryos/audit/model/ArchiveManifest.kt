@@ -17,6 +17,23 @@ data class ManifestFile(
 data class ManifestMissing(val path: String, val reason: String)
 
 /**
+ * 归档里的一份缓冲快照。
+ *
+ * 淘汰字节数与单条丢弃次数必须出现在清单里：缓冲按容量覆盖是设计，丢过多少是事实，
+ * 读者只能从这两个数字判断"这条记录里的客体日志覆盖了多长一段运行"。
+ */
+data class ManifestBuffer(
+    val path: String,
+    /** 缓冲里原本有多少字节。 */
+    val bytes: Long,
+    /** 实际写进归档多少字节。 */
+    val stored: Long,
+    val evictedBytes: Long = 0L,
+    val oversizedEntries: Long = 0L,
+    val truncated: String? = null,
+)
+
+/**
  * 一份快照的自述。没有 manifest 的旧归档一律视为"完整性未知"（03 §1）。
  */
 data class ArchiveManifest(
@@ -28,6 +45,7 @@ data class ArchiveManifest(
     val createdAt: Long,
     val files: List<ManifestFile>,
     val missing: List<ManifestMissing>,
+    val buffers: List<ManifestBuffer> = emptyList(),
     val complete: Boolean,
     val schema: String = SCHEMA,
 ) {

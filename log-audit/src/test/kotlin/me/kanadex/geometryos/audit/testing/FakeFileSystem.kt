@@ -96,13 +96,6 @@ class FakeFileSystem : AuditFileSystem {
         return tail.size.toLong()
     }
 
-    override fun writeSnapshot(path: String, snapshot: me.kanadex.geometryos.audit.RecentLogBuffers.Snapshot): Long {
-        val output = java.io.ByteArrayOutputStream()
-        snapshot.writeTo(output)
-        putText(path, output.toString(Charsets.UTF_8.name()))
-        return output.size().toLong()
-    }
-
     override fun writeText(path: String, text: String) = putText(path, text)
 
     override fun appendText(path: String, text: String) {
@@ -114,6 +107,14 @@ class FakeFileSystem : AuditFileSystem {
         val node = files[path] ?: return ""
         val length = minOf(node.content.size.toLong(), maxBytes).toInt()
         return String(node.content, 0, length, Charsets.UTF_8)
+    }
+
+    override fun readFrom(path: String, offset: Long, maxBytes: Int): ByteArray {
+        val node = files[path] ?: return ByteArray(0)
+        if (offset < 0L || offset >= node.content.size || maxBytes <= 0) return ByteArray(0)
+        val from = offset.toInt()
+        val to = minOf(node.content.size, from + maxBytes)
+        return node.content.copyOfRange(from, to)
     }
 
     override fun rename(from: String, to: String): Boolean {

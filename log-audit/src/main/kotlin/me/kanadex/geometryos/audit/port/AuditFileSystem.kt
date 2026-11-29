@@ -40,14 +40,15 @@ interface AuditFileSystem {
     /** 只复制尾部 [maxBytes] 字节（崩溃现场在末尾）；返回写入字节数。 */
     fun copyTail(source: String, target: String, maxBytes: Long): Long
 
-    fun writeSnapshot(path: String, snapshot: me.kanadex.geometryos.audit.RecentLogBuffers.Snapshot): Long
-
     fun writeText(path: String, text: String)
 
     fun appendText(path: String, text: String)
 
     /** 读文本，最多 [maxBytes]（从文件头读）；不存在返回空串。 */
     fun readText(path: String, maxBytes: Long): String
+
+    /** 从 [offset] 开始读最多 [maxBytes] 字节；不存在或越界返回空数组。 */
+    fun readFrom(path: String, offset: Long, maxBytes: Int): ByteArray
 
     /** 同目录内 rename；成功返回 true。 */
     fun rename(from: String, to: String): Boolean

@@ -76,6 +76,8 @@ class AppPreferences private constructor(context: Context) {
     fun setLogBufferCapacity(value: me.kanadex.geometryos.audit.LogBufferCapacity) {
         prefs.edit().putString(K_LOG_BUFFER, value.label).apply()
         _logBufferCapacity.value = value
+        // 缓冲区已经建过，改了容量要在审计自己的线程上收缩，不在点击那一帧搬文件。
+        me.kanadex.geometryos.audit.android.AuditBootstrap.applyCapacity(context, value)
     }
 
     private val _vmListOrder = MutableStateFlow(readVmListOrder())
