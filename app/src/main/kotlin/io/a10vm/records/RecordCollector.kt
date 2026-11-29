@@ -392,7 +392,16 @@ object RecordCollector {
         } else {
             "已收集当前实例缓冲区日志（" + buffers.describe() + "）"
         }
-        finish(context, id, device, kind, RecordStatus.SUCCESS, detail, dump = buffers)
+        finish(
+            context = context,
+            recordId = id,
+            device = device,
+            kind = kind,
+            status = RecordStatus.SUCCESS,
+            detail = detail,
+            session = AuditBootstrap.logBuffers(context).sessionOf(device.id),
+            dump = buffers,
+        )
         val record = checkNotNull(RecordStore.get(context).find(id))
         check(record.status == RecordStatus.SUCCESS) { record.failure ?: "日志归档未完成" }
         return record

@@ -65,13 +65,15 @@ class ArchiveWriter(
         val tmp = parent + pathSeparator + ".tmp-" + request.recordId
 
         val sources = ArrayList<SnapshotSource>()
+        // 扫描根会重叠：新布局下 runtime 就是 root/vm，同一份 framework 日志会被两个根各收一次，
+        // 一条记录因此胖一倍，12 MiB 预算也被它吃掉一半。按源路径去重，第一个根为准。
+        val scanned = HashSet<String>()
         for (root in request.roots) {
             if (!fs.isDirectory(root.directory)) continue
             for (entry in fs.list(root.directory)) {
                 if (entry.directory) continue
-                // 文件名取最后一段，兼容 Windows 反斜杠绝对路径。
-                val name = entry.path.substringAfterLast('/').substringAfterLast('\\')
-                val stored = root.prefix + name
+                if (!scanned.add(entry.path)) continue
+                val stored = root.prefix + leafName(entry.path)
                 if (!SnapshotPlan.wanted(stored)) continue
                 sources += SnapshotSource(
                     path = entry.path,

@@ -93,6 +93,30 @@ class ArchiveWriterTest {
         assertEquals(0L, archive.manifest.buffers.single().evictedBytes)
     }
     @Test
+    fun `expected startup log is satisfied by the same file under a scan root prefix`() {
+        // 新布局把 startup-events.log 放在 vm/ 下，期望值写的是裸名，不能因此判成缺失。
+        fs.putText("/dev/root/vm/startup-events.log", "[000.10s] BOOT Android 15 startup", 10)
+        val result = writer.write(request(recordId = 76), policy) as ArchiveResult.Success
+        assertTrue(result.manifest.missing.none { it.path == "startup-events.log" })
+        assertTrue(result.manifest.files.any { it.path == "vm/startup-events.log" })
+    }
+
+    @Test
+    fun `overlapping scan roots archive each source file once`() {
+        seed()
+        val roots = listOf(
+            ScanRoot("/dev/root", ""),
+            ScanRoot("/dev/root/vm", "vm/"),
+            // 新布局下 runtime 目录就是 root/vm，两个根指向同一批文件。
+            ScanRoot("/dev/root/vm", "runtime/"),
+            ScanRoot("/dev/root/native-window", "native-window/"),
+        )
+        val result = writer.write(request(recordId = 77).copy(roots = roots), policy) as ArchiveResult.Success
+        assertEquals(1, result.manifest.files.count { it.path.endsWith("framework-server.log") })
+        assertTrue(result.manifest.files.any { it.path == "vm/framework-server.log" })
+    }
+
+    @Test
     fun `rename failure leaves no half snapshot`() {
         seed()
         fs.failRename = true

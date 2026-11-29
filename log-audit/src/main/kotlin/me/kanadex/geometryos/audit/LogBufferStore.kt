@@ -4,6 +4,9 @@ package me.kanadex.geometryos.audit
 
 import me.kanadex.geometryos.audit.model.SessionId
 import me.kanadex.geometryos.audit.port.AuditFileSystem
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 
 /** 一次缓冲快照：容量加各通道内容。归档与手动收集只认它。 */
 data class BufferDump(
@@ -57,12 +60,31 @@ class LogBufferStore(
         return restored
     }
 
+    private val liveChanges = MutableSharedFlow<BufferChange>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    /** 哪个实例的哪个通道刚写入。详情页据此刷新实时预览，不轮询。 */
+    val changes = liveChanges.asSharedFlow()
+
     /** 写一段完整行。缓冲失败只影响诊断，不允许把调用方的业务操作带崩。 */
     @Synchronized
     fun append(vmId: String, channel: LogChannel, text: String) {
         if (text.isEmpty()) return
         runCatching { ring(vmId, channel).append(text) }
+        liveChanges.tryEmit(BufferChange(vmId, channel))
     }
+
+    /** 各通道当前占用，只读段文件大小，不解析内容。 */
+    @Synchronized
+    fun usage(vmId: String): Map<LogChannel, ChannelUsage> = LogChannel.entries.mapNotNull { channel ->
+        val usage = runCatching { ring(vmId, channel).usage() }.getOrNull() ?: return@mapNotNull null
+        if (usage.bytes == 0) null else channel to usage
+    }.toMap()
+
+    /** 详情页实时预览：从 [cursor] 起读新内容。 */
+    @Synchronized
+    fun follow(vmId: String, channel: LogChannel, cursor: Long): LogChunk =
+        runCatching { ring(vmId, channel).readFrom(cursor) }
+            .getOrElse { LogChunk("", cursor, 0L) }
 
     @Synchronized
     fun snapshot(vmId: String): BufferDump {
@@ -130,3 +152,5 @@ class LogBufferStore(
         }
     }
 }
+/** 缓冲写入通知。 */
+data class BufferChange(val vmId: String, val channel: LogChannel)

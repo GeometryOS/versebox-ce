@@ -27,11 +27,15 @@ class GuestLogPump(private val fs: AuditFileSystem) {
         var anchor: ByteArray = ByteArray(0)
     }
 
+    /** 一个源文件的读取进度，容量裁决要看它。 */
+    data class SourceCursor(val path: String, val size: Long, val consumed: Long)
+
     private val tracked = LinkedHashMap<String, Tracked>()
     private val sealed = HashMap<String, Long>()
     private var lastDiscover = Long.MIN_VALUE
 
     /** 会话开始：此刻已存在的日志属于上一轮，封存到它们的当前长度。 */
+    @Synchronized
     fun seal(directory: String) {
         tracked.clear()
         sealed.clear()
@@ -47,6 +51,12 @@ class GuestLogPump(private val fs: AuditFileSystem) {
      * 读一次增量。[directory] 是这台虚拟机的 vm 目录，[now] 是这一拍的墙上时间，
      * 客体行本身不带时间，缓冲行只用它做时间对齐。
      */
+    @Synchronized
+    fun cursors(): List<SourceCursor> = tracked.values.map {
+        SourceCursor(path = it.path, size = fs.size(it.path), consumed = it.offset)
+    }
+
+    @Synchronized
     fun poll(directory: String, now: Long): PumpBatch {
         if (lastDiscover == Long.MIN_VALUE || now - lastDiscover >= DISCOVER_MILLIS) {
             lastDiscover = now

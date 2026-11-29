@@ -1,5 +1,6 @@
 package me.kanadex.geometryos.audit.policy
 
+import me.kanadex.geometryos.audit.leafName
 import me.kanadex.geometryos.audit.model.AuditPolicy
 
 /** 归档扫描根：一个目录 + 归档里的路径前缀。 */
@@ -103,9 +104,11 @@ object SnapshotPlan {
         }
         val present = copies.mapTo(HashSet()) { it.stored }
         for (path in expected.distinct()) {
-            if (path !in present && missing.none { it.path == path }) {
-                missing += PlannedMissing(path, "not_created")
-            }
+            if (path in present || missing.any { it.path == path }) continue
+            // 同一个文件在不同扫描根下的归档路径不同，vm/startup-events.log 与裸名指的是同一份证据。
+            // 只按全路径判缺会把每次启动都标成"部分证据"，而文件其实就在归档里。
+            if (copies.any { leafName(it.stored) == leafName(path) }) continue
+            missing += PlannedMissing(path, "not_created")
         }
         return SnapshotPlanResult(copies, missing)
     }

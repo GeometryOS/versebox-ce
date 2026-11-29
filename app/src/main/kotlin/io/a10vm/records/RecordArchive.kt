@@ -2,6 +2,7 @@ package io.a10vm.records
 
 import android.content.Context
 import me.kanadex.geometryos.audit.json.ManifestJson
+import me.kanadex.geometryos.audit.android.AuditBootstrap
 import me.kanadex.geometryos.audit.model.ArchiveManifest
 import me.kanadex.geometryos.audit.model.RecordEvidence
 import java.io.File
@@ -36,8 +37,17 @@ object RecordArchive {
     fun keyEntries(context: Context, record: VmRecord): List<Entry> {
         val archived = entries(context, record, key = true)
         if (archived.isNotEmpty()) return archived
+        val list = ArrayList<Entry>()
         val live = RecordCollector.pendingOperationLog(context, record.id)
-        return if (live.isFile) listOf(Entry("key/operation.log", live.length())) else emptyList()
+        if (live.isFile) list += Entry("key/operation.log", live.length())
+        // 运行中的记录还没有归档，客体与宿主缓冲就是它的关键日志，先按用量列出来。
+        if (record.status == RecordStatus.RUNNING) {
+            val usage = runCatching { AuditBootstrap.logBuffers(context).usage(record.vmId) }.getOrDefault(emptyMap())
+            for ((channel, size) in usage.toSortedMap(compareBy { it.ordinal })) {
+                list += Entry("buffers/" + channel.fileName, size.bytes.toLong())
+            }
+        }
+        return list
     }
 
     fun entries(context: Context, record: VmRecord, key: Boolean = false): List<Entry> {

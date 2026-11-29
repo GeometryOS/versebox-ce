@@ -17,6 +17,8 @@ import androidx.compose.ui.platform.LocalContext
 import io.a10vm.records.RecordArchive
 import io.a10vm.records.RecordCollector
 import io.a10vm.records.RecordStatus
+import me.kanadex.geometryos.audit.LogChannel
+import me.kanadex.geometryos.audit.android.AuditBootstrap
 import java.io.RandomAccessFile
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.merge
@@ -51,7 +53,69 @@ class LogViewModel(
     val state: StateFlow<LogState> = _state.asStateFlow()
 
     init {
-        if (path == "key/operation.log") observeOperation() else load()
+        val channel = LogChannel.entries.firstOrNull { path == "buffers/" + it.fileName }
+        when {
+            path == "key/operation.log" -> observeOperation()
+            channel != null -> observeBuffer(channel)
+            else -> load()
+        }
+    }
+
+    private class BufferStep(val state: LogState, val cursor: Long, val done: Boolean)
+
+    /**
+     * 缓冲的实时预览：运行中从环形缓冲按游标增量读，结束后切到归档文件整份读。
+     *
+     * 切源时游标作废：归档文件是另一份内容，继续用旧偏移会读到中间或者读空。
+     */
+    private fun observeBuffer(channel: LogChannel) {
+        scope.launch {
+            var cursor = 0L
+            var done = false
+            val buffers = AuditBootstrap.logBuffers(context)
+            merge(store.changes, buffers.changes.filter { it.channel == channel })
+                .onStart { emit(0L) }
+                .collect {
+                    if (done) return@collect
+                    val step = withContext(Dispatchers.IO) { bufferStep(_state.value, channel, cursor) }
+                    cursor = step.cursor
+                    done = step.done
+                    _state.value = step.state
+                }
+        }
+    }
+
+    private fun bufferStep(shown: LogState, channel: LogChannel, cursor: Long): BufferStep {
+        val record = store.find(recordId)
+            ?: return BufferStep(LogState(text = "记录不存在"), cursor, true)
+        if (record.status != RecordStatus.RUNNING) {
+            val text = runCatching { RecordArchive.readText(context, record, path) }
+                .getOrElse { "读取失败：" + it.message }
+            return BufferStep(
+                LogState(text = text, canShare = RecordArchive.hasArchive(context, record)),
+                cursor,
+                true,
+            )
+        }
+        val chunk = runCatching { AuditBootstrap.logBuffers(context).follow(record.vmId, channel, cursor) }
+            .getOrElse { return BufferStep(shown.copy(message = "读取失败：" + it.message), cursor, false) }
+        val lines = if (chunk.text.endsWith("\n")) chunk.text.dropLast(1).lines() else chunk.text.lines()
+        val notice = if (chunk.droppedBytes > 0L) {
+            listOf("…（缓冲已淘汰 " + chunk.droppedBytes + " 字节，以下从保留区开头开始）")
+        } else {
+            emptyList()
+        }
+        return BufferStep(
+            shown.copy(
+                text = "",
+                lines = shown.lines + notice + lines,
+                live = true,
+                canShare = RecordArchive.hasArchive(context, record),
+                message = null,
+            ),
+            chunk.cursor,
+            false,
+        )
     }
 
     /** 读归档文本是 IO（最多 256 KB），不能占组合线程。 */

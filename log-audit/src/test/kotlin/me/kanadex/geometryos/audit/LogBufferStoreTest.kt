@@ -75,6 +75,39 @@ class LogBufferStoreTest {
     }
 
     @Test
+    fun `follow reads only new whole lines and advances the cursor`() {
+        val buffers = store(LogBufferCapacity.K256.bytes)
+        buffers.beginSession("vm", SessionId("s1"))
+        buffers.append("vm", LogChannel.APP, "one\ntwo\nhalf")
+        val first = buffers.follow("vm", LogChannel.APP, 0L)
+        assertEquals("one\ntwo\n", first.text)
+        buffers.append("vm", LogChannel.APP, " line\n")
+        val second = buffers.follow("vm", LogChannel.APP, first.cursor)
+        assertEquals("half line\n", second.text)
+        assertEquals("", buffers.follow("vm", LogChannel.APP, second.cursor).text)
+    }
+
+    @Test
+    fun `follow reports how much the ring dropped when the cursor falls behind`() {
+        val buffers = store(LogBufferCapacity.K256.bytes)
+        buffers.beginSession("vm", SessionId("s1"))
+        repeat(20) { buffers.append("vm", LogChannel.APP, "line-" + it + "-" + "z".repeat(40 * 1024) + "\n") }
+        val chunk = buffers.follow("vm", LogChannel.APP, 0L)
+        assertTrue(chunk.droppedBytes > 0L)
+        assertTrue(chunk.text.startsWith("line-"))
+    }
+
+    @Test
+    fun `usage reports retained bytes per channel only when there is content`() {
+        val buffers = store()
+        buffers.beginSession("vm", SessionId("s1"))
+        buffers.append("vm", LogChannel.SYSTEM, "abc\n")
+        val usage = buffers.usage("vm")
+        assertEquals(4, usage.getValue(LogChannel.SYSTEM).bytes)
+        assertFalse(usage.containsKey(LogChannel.APP))
+    }
+
+    @Test
     fun `tail keeps whole lines and never exceeds the requested size`() {
         val snapshot = LogSnapshot(text = "aaa\nbbb\nccc\n", bytes = 12)
         // 7 字节从尾部往前取，落在第二行中间，所以只保留整行的最后一行。

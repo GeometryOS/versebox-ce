@@ -117,7 +117,12 @@ object AuditBootstrap {
             sink = sink,
             engine = engine,
             buffers = buffers,
-            capture = GuestLogCapture(fs, buffers),
+            capture = GuestLogCapture(
+                fs = fs,
+                buffers = buffers,
+                capacityBytes = { AppPreferences.get(context).logBufferCapacity.value.bytes },
+                policy = { store.read() },
+            ),
         )
     }
 
@@ -132,7 +137,7 @@ object AuditBootstrap {
         val parts = components(context)
         runCatching {
             parts.buffers.beginSession(layout.vmId, session)
-            parts.capture.begin(layout.vmId, layout.runtimeDir)
+            parts.capture.begin(layout.vmId, layout.runtimeDir, layout.windowLogPath)
         }.onFailure { Log.w(TAG, "客体日志捕获启动失败：" + it.message) }
     }
 

@@ -65,6 +65,23 @@ class GuestLogPumpTest {
     }
 
     @Test
+    fun `clearing a consumed source file does not replay its lines`() {
+        val pump = pump()
+        pump.seal(directory)
+        fs.putText("$directory/application-9-1.log", "alpha\nbeta\n")
+        assertEquals(2, pump.poll(directory, 1_000L).lines)
+        val cursor = pump.cursors().single()
+        assertEquals(cursor.size, cursor.consumed)
+        // 容量裁决允许清零；清零后泵的游标回到 0，已经进过缓冲的两行不能再出现一次。
+        fs.putText("$directory/application-9-1.log", "")
+        assertTrue(pump.poll(directory, 1_200L).isEmpty)
+        fs.appendText("$directory/application-9-1.log", "gamma\n")
+        val batch = pump.poll(directory, 1_400L)
+        assertTrue(batch.channels.getValue(LogChannel.APP).contains("gamma"))
+        assertFalse(batch.channels.getValue(LogChannel.APP).contains("alpha"))
+    }
+
+    @Test
     fun `a half written line waits for its newline`() {
         val pump = pump()
         pump.seal(directory)
