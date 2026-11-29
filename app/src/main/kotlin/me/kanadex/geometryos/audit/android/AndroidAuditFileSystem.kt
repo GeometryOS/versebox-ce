@@ -86,6 +86,13 @@ class AndroidAuditFileSystem : AuditFileSystem {
         }
     }
 
+    override fun writeSnapshot(path: String, snapshot: me.kanadex.geometryos.audit.RecentLogBuffers.Snapshot): Long {
+        val file = File(path)
+        file.parentFile?.mkdirs()
+        file.outputStream().buffered().use(snapshot::writeTo)
+        return file.length()
+    }
+
     override fun writeText(path: String, text: String) {
         val file = File(path)
         file.parentFile?.mkdirs()

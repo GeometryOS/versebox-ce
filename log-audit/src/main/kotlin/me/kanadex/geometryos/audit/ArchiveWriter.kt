@@ -31,6 +31,7 @@ data class ArchiveRequest(
     val roots: List<ScanRoot>,
     /** 明确"本应存在"的归档内路径，缺了要写 missing。 */
     val expected: List<String> = listOf("startup-events.log"),
+    val buffers: Map<RecentLogBuffers.Channel, RecentLogBuffers.Snapshot> = emptyMap(),
 )
 
 sealed interface ArchiveResult {
@@ -102,6 +103,17 @@ class ArchiveWriter(
                 stored = stored,
                 truncated = copy.truncated,
             )
+        }
+
+        for ((channel, snapshot) in request.buffers) {
+            val path = "buffers/" + channel.fileName
+            val stored = runCatching { fs.writeSnapshot("$tmp/$path", snapshot) }.getOrElse {
+                missing += ManifestMissing(path, "copy_failed: ${it.message.orEmpty().take(120)}")
+                -1L
+            }
+            if (stored == snapshot.bytes.toLong()) {
+                files += ManifestFile(path, stored, stored, null)
+            } else if (stored >= 0) missing += ManifestMissing(path, "snapshot_size_mismatch")
         }
 
         val manifest = ArchiveManifest(

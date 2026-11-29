@@ -34,12 +34,17 @@ public final class StartupLog {
      * 于是"动画没停"和"桌面没起来"在日志里长得一模一样。
      */
     private boolean writable;
+    private java.util.function.BiConsumer<String, String> observer;
 
     StartupLog(File directory) { this(directory, "Android 10"); }
 
     StartupLog(File directory, String label) {
         file = new File(directory, "startup-events.log");
         this.label = label;
+    }
+
+    public synchronized void setObserver(java.util.function.BiConsumer<String, String> observer) {
+        this.observer = observer;
     }
 
     public synchronized void begin() {
@@ -70,6 +75,10 @@ public final class StartupLog {
             Files.write(file.toPath(), (line + "\n").getBytes(StandardCharsets.UTF_8),
                     StandardOpenOption.CREATE, StandardOpenOption.APPEND);
         } catch (IOException ignored) { /* Logging must not interrupt a boot. */ }
+        if (observer != null) {
+            try { observer.accept(stage, compact); }
+            catch (RuntimeException error) { Log.w(TAG, "Cannot publish startup event", error); }
+        }
     }
 
     public synchronized void finish() { active = false; }

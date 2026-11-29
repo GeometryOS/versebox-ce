@@ -71,6 +71,31 @@ class ArchiveWriterTest {
     }
 
     @Test
+    fun `snapshot retains only surviving frames from the selected instance and channel`() {
+        val capacity = LogBufferCapacity.K256
+        val buffers = RecentLogBuffers(capacity)
+        val channel = RecentLogBuffers.Channel.OPERATION
+        val frameBytes = capacity.bytes / 4
+        repeat(8) { index -> buffers.append("first", channel, ByteArray(frameBytes) { index.toByte() }) }
+        buffers.append("second", channel, byteArrayOf(42))
+        buffers.append("first", RecentLogBuffers.Channel.STARTUP, byteArrayOf(43))
+        val snapshot = buffers.snapshot("first").getValue(channel)
+        assertEquals(capacity.bytes, snapshot.bytes)
+        assertEquals(4L, snapshot.evictedEntries)
+        buffers.append("first", channel, ByteArray(frameBytes) { 8 })
+        val output = java.io.ByteArrayOutputStream()
+        snapshot.writeTo(output)
+        val bytes = output.toByteArray()
+        assertEquals(listOf(4, 5, 6, 7), bytes.asList().chunked(frameBytes).map { it.first().toInt() })
+        assertEquals(1, buffers.snapshot("second").getValue(channel).bytes)
+        assertEquals(1, buffers.snapshot("first").getValue(RecentLogBuffers.Channel.STARTUP).bytes)
+        val archive = writer.write(request().copy(roots = emptyList(), expected = emptyList(),
+            buffers = mapOf(channel to snapshot)), policy.copy(recordBytesBudget = capacity.bytes.toLong())) as ArchiveResult.Success
+        assertTrue(archive.manifest.complete)
+        assertTrue(bytes.contentEquals(fs.text("/records/1793740665036/73/buffers/operation.log")!!.toByteArray()))
+    }
+
+    @Test
     fun `rename failure leaves no half snapshot`() {
         seed()
         fs.failRename = true

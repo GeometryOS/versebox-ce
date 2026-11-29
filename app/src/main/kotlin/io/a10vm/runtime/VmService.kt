@@ -515,7 +515,10 @@ class VmService : Service() {
                         // 点了停止之后才轮到启动：别再起一轮，直接收尾。
                         if (inst.stopRequested.get()) throw SessionCancelled()
                         if (!session.alive) {
-                            session.start()
+                            val launchRecord = inst.recordId
+                            session.start { stage, message ->
+                                RecordCollector.appendOperation(this, launchRecord, operationDevice, "startup", stage, message)
+                            }
                             inst.runningSince = System.currentTimeMillis()
                             runCatching { registry.markSessionStarted(inst.id, inst.runningSince) }
                                 .onFailure { Log.w(TAG, "记录启动时间失败", it) }
@@ -544,6 +547,7 @@ class VmService : Service() {
                             update(inst, "RUNNING", GuestApkImport(this).install(uri, session, inst.name))
                         } catch (failure: Exception) {
                             val reason = "APK 安装失败：${failure.message}"
+                            RecordCollector.appendOperation(this, inst.recordId, operationDevice, "install_apk", "exception", reason, failure)
                             operationFailure = reason
                             update(inst, "RUNNING", reason)
                         }
@@ -559,6 +563,7 @@ class VmService : Service() {
                             update(inst, "RUNNING", outcome.text)
                         } catch (failure: Exception) {
                             val reason = "应用导入失败：${failure.message}"
+                            RecordCollector.appendOperation(this, inst.recordId, operationDevice, "import_apps", "exception", reason, failure)
                             operationFailure = reason
                             update(inst, "RUNNING", reason)
                         }
@@ -567,9 +572,14 @@ class VmService : Service() {
                         require(session.alive) { "请先启动 ${inst.name}" }
                         try {
                             val uris = payloadList(command.getStringExtra("uri"))
-                            update(inst, "RUNNING", GuestFileImport(this).importFiles(uris, session, inst.name))
+                            val importRecord = inst.recordId
+                            val result = GuestFileImport(this).importFiles(uris, session, inst.name) { event, message ->
+                                RecordCollector.appendOperation(this, importRecord, operationDevice, "import_files", event, message)
+                            }
+                            update(inst, "RUNNING", result)
                         } catch (failure: Exception) {
                             val reason = "文件导入失败：${failure.message}"
+                            RecordCollector.appendOperation(this, inst.recordId, operationDevice, "import_files", "exception", reason, failure)
                             operationFailure = reason
                             update(inst, "RUNNING", reason)
                         }
@@ -615,6 +625,7 @@ class VmService : Service() {
                     )
                 }
                 inst.recordId = null
+                if (inst.deleted) RecordCollector.recentLogs.remove(inst.id)
                 // 非 STOP 的收尾（崩溃、进程退出）也要补结束时间；重复调用不覆盖。
                 if (inst.session?.alive != true && inst.runningSince > 0L) finishRuntimeStats(inst.id)
                 if (action == STOP) endAuditSession(inst)

@@ -7,7 +7,12 @@ import java.io.File
 import org.json.JSONArray
 
 internal class GuestFileImport(private val context: Context) {
-    fun importFiles(uris: JSONArray, session: NativeGraphicsSession, deviceName: String): String {
+    fun importFiles(
+        uris: JSONArray,
+        session: NativeGraphicsSession,
+        deviceName: String,
+        event: (String, String) -> Unit,
+    ): String {
         // 这台虚拟机自己的客体下载目录，不能写死成旧版 Android 10 的 guest-runtime/。
         val directory = File(session.guestRoot(), "storage/emulated/0/Download")
         check(directory.mkdirs() || directory.isDirectory) { "客体下载目录创建失败" }
@@ -23,15 +28,20 @@ internal class GuestFileImport(private val context: Context) {
             var target = File(directory, name)
             var suffix = 1
             while (target.exists()) target = File(directory, "${suffix++}-$name")
+            val item = "文件 ${index + 1}/${uris.length()}"
+            event("copy_started", item)
             val temporary = File.createTempFile(".import-", ".part", directory)
             try {
-                context.contentResolver.openInputStream(uri).use { input ->
+                val bytes = context.contentResolver.openInputStream(uri).use { input ->
                     requireNotNull(input) { "读取文件失败：$name" }
                     temporary.outputStream().use { output -> input.copyTo(output) }
                 }
                 check(temporary.renameTo(target)) { "保存客体文件失败：$name" }
+                event("saved", "$item，$bytes 字节")
                 val guest = "/storage/emulated/0/Download/${target.name}"
+                event("media_scan_started", item)
                 session.scanMedia(guest)
+                event("media_scan_completed", item)
                 imported += target.name
             } finally { temporary.delete() }
         }

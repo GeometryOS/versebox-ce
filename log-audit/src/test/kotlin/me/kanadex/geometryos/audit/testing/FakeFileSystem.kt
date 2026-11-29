@@ -96,6 +96,13 @@ class FakeFileSystem : AuditFileSystem {
         return tail.size.toLong()
     }
 
+    override fun writeSnapshot(path: String, snapshot: me.kanadex.geometryos.audit.RecentLogBuffers.Snapshot): Long {
+        val output = java.io.ByteArrayOutputStream()
+        snapshot.writeTo(output)
+        putText(path, output.toString(Charsets.UTF_8.name()))
+        return output.size().toLong()
+    }
+
     override fun writeText(path: String, text: String) = putText(path, text)
 
     override fun appendText(path: String, text: String) {

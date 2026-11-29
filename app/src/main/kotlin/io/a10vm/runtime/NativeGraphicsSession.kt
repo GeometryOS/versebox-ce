@@ -118,11 +118,12 @@ class NativeGraphicsSession(
         if (cancelRequested) throw SessionCancelled()
     }
 
-    fun start() {
+    fun start(onStartupEvent: ((String, String) -> Unit)? = null) {
         check(!alive) { "原生显示已经运行" }
         val log = runtime.startupLog()
-        log.begin()
+        log.setObserver(onStartupEvent?.let { action -> java.util.function.BiConsumer { stage, message -> action(stage, message) } })
         try {
+            log.begin()
             ensureNotCancelled()
             log.record("VERIFY", "Checking display and Android runtime")
             inspect()
@@ -162,7 +163,10 @@ class NativeGraphicsSession(
             log.record("ERROR", failure.message ?: failure.javaClass.simpleName)
             try { close() } catch (cleanup: Throwable) { failure.addSuppressed(cleanup) }
             throw failure
-        } finally { log.finish() }
+        } finally {
+            log.setObserver(null)
+            log.finish()
+        }
     }
 
     fun checkDesktop(): String {

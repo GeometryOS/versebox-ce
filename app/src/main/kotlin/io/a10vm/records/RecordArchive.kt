@@ -33,7 +33,14 @@ object RecordArchive {
         return dir.takeIf { it.isDirectory }
     }
 
-    fun entries(context: Context, record: VmRecord): List<Entry> {
+    fun keyEntries(context: Context, record: VmRecord): List<Entry> {
+        val archived = entries(context, record, key = true)
+        if (archived.isNotEmpty()) return archived
+        val live = RecordCollector.pendingOperationLog(context, record.id)
+        return if (live.isFile) listOf(Entry("key/operation.log", live.length())) else emptyList()
+    }
+
+    fun entries(context: Context, record: VmRecord, key: Boolean = false): List<Entry> {
         val root = dir(context, record) ?: return emptyList()
         val manifest = manifest(context, record)
         val byPath = manifest?.files?.associateBy { it.path }.orEmpty()
@@ -49,6 +56,7 @@ object RecordArchive {
                     truncated = recorded?.truncated,
                 )
             }
+            .filter { it.path.startsWith("key/") == key }
             .sortedBy { it.path }
             .toList()
     }
@@ -69,12 +77,18 @@ object RecordArchive {
 
     fun hasArchive(context: Context, record: VmRecord): Boolean = dir(context, record) != null
 
+    fun operationLog(context: Context, record: VmRecord): File? {
+        val archive = dir(context, record)?.resolve("key/operation.log")
+        return archive?.takeIf { it.isFile }
+            ?: RecordCollector.pendingOperationLog(context, record.id).takeIf { it.isFile }
+    }
+
     /** 读取归档里某个文件的文本（截断到 [PREVIEW_LIMIT]）。 */
     fun readText(context: Context, record: VmRecord, path: String): String {
         val root = dir(context, record) ?: return "归档目录不存在（可能已被清理）"
         val file = File(root, path)
         if (!file.isFile) return "归档里没有这个文件：$path"
-        if (file.canonicalPath.startsWith(root.canonicalPath).not()) return "非法路径：$path"
+        if (!file.canonicalPath.startsWith(root.canonicalPath + File.separator)) return "非法路径：$path"
         return runCatching {
             val length = file.length()
             val body = if (length <= PREVIEW_LIMIT) {

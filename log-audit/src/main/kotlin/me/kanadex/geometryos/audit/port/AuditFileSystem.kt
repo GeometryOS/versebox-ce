@@ -40,6 +40,8 @@ interface AuditFileSystem {
     /** 只复制尾部 [maxBytes] 字节（崩溃现场在末尾）；返回写入字节数。 */
     fun copyTail(source: String, target: String, maxBytes: Long): Long
 
+    fun writeSnapshot(path: String, snapshot: me.kanadex.geometryos.audit.RecentLogBuffers.Snapshot): Long
+
     fun writeText(path: String, text: String)
 
     fun appendText(path: String, text: String)

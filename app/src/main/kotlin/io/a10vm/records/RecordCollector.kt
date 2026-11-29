@@ -18,9 +18,12 @@ import io.a10vm.ui.settings.AppPreferences
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.launch
-import org.json.JSONObject
+import me.kanadex.geometryos.audit.OperationLogText
+import me.kanadex.geometryos.audit.RecentLogBuffers
 
 /**
  * 把一次操作「归档成一条记录」的采集器。
@@ -39,6 +42,9 @@ object RecordCollector {
     private const val TAG = "A10VM_RECORDS"
     private const val MAX_RUNTIME_OPERATION_LOG_BYTES = 512 * 1024
     private val operationSequences = java.util.concurrent.ConcurrentHashMap<Long, java.util.concurrent.atomic.AtomicInteger>()
+    internal val recentLogs = RecentLogBuffers()
+    private val liveChanges = MutableSharedFlow<Long>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    internal val operationChanges = liveChanges.asSharedFlow()
     private val pendingMetaArchives = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.ConcurrentLinkedQueue<Job>>()
 
     suspend fun awaitOperationArchives(vmId: String) {
@@ -50,11 +56,13 @@ object RecordCollector {
         if (queue.isEmpty()) pendingMetaArchives.remove(vmId, queue)
     }
 
-    private fun runtimeOperationFile(context: Context, device: VmDevice): File =
-        File(VmRegistry.get(context).runtimeOf(device), "operation.log")
+    internal fun pendingOperationLog(context: Context, recordId: Long): File =
+        File(context.filesDir, "records/.live-$recordId/operation.log")
 
     private fun writeOperationEvent(
+        context: Context,
         file: File,
+        vmId: String,
         recordId: Long,
         sequence: Int,
         stage: String,
@@ -64,19 +72,14 @@ object RecordCollector {
     ) {
         runCatching {
             file.parentFile?.mkdirs()
-            if (file.length() >= MAX_RUNTIME_OPERATION_LOG_BYTES) return
-            val json = JSONObject()
-                .put("schema", "versebox-operation-log/1")
-                .put("operationId", recordId.toString())
-                .put("recordId", recordId)
-                .put("sequence", sequence)
-                .put("timestamp", System.currentTimeMillis())
-                .put("level", if (failure == null) "INFO" else "ERROR")
-                .put("stage", stage)
-                .put("event", event)
-                .put("message", message.take(MAX_EVENT_TEXT))
-            failure?.let { json.put("stackTrace", it.stackTraceToString().take(MAX_STACK_TEXT)) }
-            file.appendText(json.toString() + "\n", Charsets.UTF_8)
+            val frame = OperationLogText.event(
+                System.currentTimeMillis(), recordId, sequence, stage, event, message, failure,
+            ).toByteArray(Charsets.UTF_8)
+            val channel = if (stage == "startup") RecentLogBuffers.Channel.STARTUP else RecentLogBuffers.Channel.OPERATION
+            recentLogs.resize(AppPreferences.get(context).logBufferCapacity.value)
+            recentLogs.append(vmId, channel, frame)
+            if (file.length() < MAX_RUNTIME_OPERATION_LOG_BYTES) file.appendBytes(frame)
+            liveChanges.tryEmit(recordId)
         }.onFailure { Log.w(TAG, "操作日志写入失败 record=$recordId stage=$stage", it) }
     }
 
@@ -91,7 +94,7 @@ object RecordCollector {
     ) {
         val id = recordId?.takeIf { it > 0L } ?: return
         val sequence = operationSequences[id]?.getAndIncrement() ?: return
-        writeOperationEvent(runtimeOperationFile(context, device), id, sequence, stage, event, message, failure)
+        writeOperationEvent(context, pendingOperationLog(context, id), device.id, id, sequence, stage, event, message, failure)
     }
 
     /** 记录总开关。键名唯一来源在 AppPreferences.KEY_COLLECT_RECORDS。 */
@@ -121,10 +124,10 @@ object RecordCollector {
         if (id > 0L) {
             operationSequences[id] = java.util.concurrent.atomic.AtomicInteger(1)
             runCatching {
-                val operationFile = runtimeOperationFile(context, device)
+                val operationFile = pendingOperationLog(context, id)
                 operationFile.parentFile?.mkdirs()
                 operationFile.writeText("", Charsets.UTF_8)
-                writeOperationEvent(operationFile, id, 0, kind.name, "accepted", "操作已登记")
+                writeOperationEvent(context, operationFile, device.id, id, 0, kind.name, "accepted", "操作已登记")
             }.onFailure { Log.w(TAG, "操作日志初始化失败 record=$id", it) }
         }
         Log.i(TAG, "RECORD_BEGIN id=$id vm=${device.id} kind=$kind")
@@ -153,6 +156,7 @@ object RecordCollector {
         startedAt: Long = System.currentTimeMillis(),
         operationEvents: List<String> = emptyList(),
         failure: Throwable? = null,
+        buffers: Map<RecentLogBuffers.Channel, RecentLogBuffers.Snapshot> = emptyMap(),
     ) {
         if (!enabled(context)) return
         runCatching {
@@ -181,7 +185,7 @@ object RecordCollector {
             val id = store.insert(values)
             if (id > 0L) {
                 val job = AuditBootstrap.scope.launch(Dispatchers.IO) {
-                    archiveMetaOperation(context.applicationContext, id, vmId, kind, status, startedAt, detail, operationEvents, failure)
+                    archiveMetaOperation(context.applicationContext, id, vmId, kind, status, startedAt, detail, operationEvents, failure, buffers)
                 }
                 pendingMetaArchives.getOrPut(vmId) { java.util.concurrent.ConcurrentLinkedQueue() }.add(job)
             }
@@ -199,6 +203,7 @@ object RecordCollector {
         detail: String,
         events: List<String>,
         failure: Throwable?,
+        buffers: Map<RecentLogBuffers.Channel, RecentLogBuffers.Snapshot>,
     ) {
         val recordsDir = File(context.filesDir, "records")
         val source = File(recordsDir, ".operation-$id")
@@ -206,31 +211,16 @@ object RecordCollector {
         try {
             source.deleteRecursively()
             check(source.mkdirs()) { "无法创建操作日志目录" }
-            val device = VmRegistry.get(context).find(vmId)
-            val runtimeLog = device?.let { runtimeOperationFile(context, it) }
-            runtimeLog?.takeIf { it.isFile }?.copyTo(File(source, "operation.log"), overwrite = true)
             val log = File(source, "operation.log")
-            if (!log.isFile) log.createNewFile()
-            val runtimeLines = log.readLines(Charsets.UTF_8)
-            val runtimeEvents = runtimeLines.size
-            if (runtimeLines.isEmpty()) {
-                writeOperationEvent(log, id, 0, kind.name, "accepted", "操作已登记")
-            }
-            log.outputStream().bufferedWriter(Charsets.UTF_8).use { writer ->
-                var sequence = if (runtimeLines.isEmpty()) 1 else runtimeEvents
-                fun event(name: String, message: String, stack: String? = null) {
-                    val json = JSONObject().put("schema", "versebox-operation-log/1")
-                        .put("operationId", id.toString()).put("recordId", id)
-                        .put("sequence", sequence++).put("timestamp", System.currentTimeMillis())
-                        .put("level", if (name == "exception") "ERROR" else "INFO")
-                        .put("stage", kind.name).put("event", name).put("message", message.take(MAX_EVENT_TEXT))
-                    if (stack != null) json.put("stackTrace", stack.take(MAX_STACK_TEXT))
-                    writer.appendLine(json.toString())
+            val eventCount = log.bufferedWriter(Charsets.UTF_8).use { writer ->
+                var sequence = 0
+                fun event(name: String, message: String, at: Long, error: Throwable? = null) {
+                    writer.write(OperationLogText.event(at, id, sequence++, kind.name, name, message, error))
                 }
-                if (runtimeEvents == 0) event("accepted", "操作已登记")
-                events.forEach { event("step", it) }
-                event(if (failure == null) "completed" else "failed", detail)
-                failure?.let { event("exception", it.message ?: it.javaClass.name, it.stackTraceToString()) }
+                event("accepted", "操作已登记", startedAt)
+                events.forEach { event("step", it, System.currentTimeMillis()) }
+                event(status.name.lowercase(), detail, System.currentTimeMillis(), failure)
+                sequence
             }
             val result = AuditBootstrap.engine(context).archive(
                 ArchiveRequest(
@@ -241,19 +231,16 @@ object RecordCollector {
                     status = status.name,
                     outcome = AuditIndex.outcome(status, kind),
                     targetDir = target.absolutePath,
-                    roots = listOf(ScanRoot(source.absolutePath, "")) + listOfNotNull(
-                        VmRegistry.get(context).find(vmId)?.let { vm ->
-                            File(AuditIndex.layout(context, vm).runtimeDir, "operation.log")
-                        }?.takeIf { it.isFile }?.let { ScanRoot(it.parentFile!!.absolutePath, "runtime/") },
-                    ),
+                    roots = listOf(ScanRoot(source.absolutePath, "")),
                     expected = listOf("operation.log"),
+                    buffers = buffers,
                 ),
             )
             when (result) {
                 is ArchiveResult.Success -> {
                     RecordStore.get(context).update(id, ContentValues().apply {
                         put("log_dir", relativeToFiles(context, target.absolutePath))
-                        put("event_count", runtimeEvents + events.size + 2 + if (failure == null) 0 else 1)
+                        put("event_count", eventCount)
                     })
                     AuditBootstrap.emit(context, "operation_archive_written", mapOf("record" to id, "kind" to kind.name))
                 }
@@ -273,8 +260,6 @@ object RecordCollector {
     private fun archivePart(value: String): String =
         value.replace(Regex("[^A-Za-z0-9._-]"), "_").take(80).ifBlank { "unknown" }
 
-    private const val MAX_EVENT_TEXT = 8 * 1024
-    private const val MAX_STACK_TEXT = 128 * 1024
     /**
      * 收尾：归档 + 摘要 + 索引。
      *
@@ -288,22 +273,37 @@ object RecordCollector {
         status: RecordStatus,
         detail: String,
         session: SessionId = SessionId.Legacy,
+        buffers: Map<RecentLogBuffers.Channel, RecentLogBuffers.Snapshot> = emptyMap(),
     ) {
         if (recordId == null || recordId <= 0) return
         runCatching {
             val store = RecordStore.get(context)
             val record = store.find(recordId) ?: return@runCatching
             appendOperation(context, recordId, device, "operation", status.name.lowercase(), detail)
-            val request = AuditIndex.archiveRequest(context, device, recordId, session, kind, status)
+            val pending = pendingOperationLog(context, recordId)
+            val baseRequest = AuditIndex.archiveRequest(context, device, recordId, session, kind, status)
+            val request = baseRequest.copy(
+                roots = baseRequest.roots.takeUnless { kind == RecordKind.COLLECT_LOGS }.orEmpty() +
+                    ScanRoot(pending.parentFile!!.absolutePath, "key/"),
+                expected = listOf("key/operation.log") + baseRequest.expected.filter { it != "operation.log" },
+                buffers = buffers,
+            )
             val result = AuditBootstrap.engine(context).archive(request)
-            val archiveFailure = (result as? ArchiveResult.Failed)?.message
-            val digest = readDigest(File(request.targetDir))
-            val failure = if (status == RecordStatus.FAILED) {
-                digest.failure ?: detail.lineSequence().firstOrNull()?.take(160) ?: "未给出原因"
+            val archiveFailure = when (result) {
+                is ArchiveResult.Failed -> result.message
+                is ArchiveResult.Success -> result.manifest.missing.firstOrNull {
+                    it.path.startsWith("buffers/") || it.path == "key/operation.log"
+                }?.let { "${it.path} (${it.reason})" }
+            }
+            val finalStatus = if (kind == RecordKind.COLLECT_LOGS && archiveFailure != null) RecordStatus.FAILED else status
+            val digest = if (kind == RecordKind.LAUNCH) readDigest(File(request.targetDir)) else Digest(null, null, false, 0)
+            val failure = if (finalStatus == RecordStatus.FAILED) {
+                if (kind == RecordKind.COLLECT_LOGS && archiveFailure != null) "日志归档失败：$archiveFailure" else
+                    digest.failure ?: detail.lineSequence().firstOrNull { it.isNotBlank() }?.take(160) ?: "未给出原因"
             } else {
                 null
             }
-            val summary = if (status == RecordStatus.FAILED) {
+            val summary = if (finalStatus == RecordStatus.FAILED) {
                 null
             } else {
                 val head = detail.lineSequence().firstOrNull()?.take(160).orEmpty()
@@ -319,7 +319,7 @@ object RecordCollector {
             }
             val now = System.currentTimeMillis()
             store.update(recordId, ContentValues().apply {
-                put("status", status.name)
+                put("status", finalStatus.name)
                 put("failure", failure)
                 put("summary", summary)
                 put("finished_at", now)
@@ -333,12 +333,31 @@ object RecordCollector {
                     "files=${digest.count} archive=${if (archiveFailure == null) "ok" else archiveFailure}",
             )
             operationSequences.remove(recordId)
+            if (result is ArchiveResult.Success && result.manifest.files.any { it.path == "key/operation.log" }) {
+                pending.delete()
+                pending.parentFile?.delete()
+            }
         }.onFailure { Log.w(TAG, "RECORD_END 失败：${it.message}") }
+    }
+
+    suspend fun collectRecent(context: Context, device: VmDevice, rom: RomSpec?): VmRecord {
+        recentLogs.resize(AppPreferences.get(context).logBufferCapacity.value)
+        val buffers = recentLogs.snapshot(device.id)
+        val kind = RecordKind.COLLECT_LOGS
+        val id = checkNotNull(begin(context, device, rom, kind)) { "记录采集未开启或无法创建记录" }
+        val detail = if (buffers.isEmpty()) "当前实例没有可收集的宿主日志" else "已收集当前实例宿主日志"
+        finish(context, id, device, kind, RecordStatus.SUCCESS, detail, buffers = buffers)
+        val record = checkNotNull(RecordStore.get(context).find(id))
+        check(record.status == RecordStatus.SUCCESS) { record.failure ?: "日志归档未完成" }
+        return record
     }
 
     /** 记录被删除时顺带清掉它的归档目录（索引与文件不同步会越长越胖）。 */
     fun deleteArchives(context: Context, records: List<VmRecord>) {
         for (record in records) {
+            val pending = pendingOperationLog(context, record.id)
+            pending.delete()
+            pending.parentFile?.delete()
             val dir = record.logDir ?: continue
             runCatching { File(context.filesDir, dir).deleteRecursively() }
             AuditBootstrap.emit(

@@ -55,6 +55,7 @@ enum class RecordKind(val label: String) {
     BACKUP_VM("备份虚拟机"),
     RESTORE_VM("恢复虚拟机"),
     VM_BACKUP_MANAGE("管理虚拟机备份"),
+    COLLECT_LOGS("收集宿主日志"),
 }
 
 enum class RecordStatus(val label: String) {
