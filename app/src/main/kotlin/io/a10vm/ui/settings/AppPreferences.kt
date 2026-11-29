@@ -51,20 +51,33 @@ class AppPreferences private constructor(context: Context) {
          * 键名只允许在这里出现一次。
          */
         const val FILE_NAME = "versebox-settings"
+        internal const val K_LOG_BUFFER = "app.logBufferCapacity"
         private const val K_VM_ORDER = "app.vmListOrder"
         private const val K_MAIN_PAGE = "app.mainPage"
         const val KEY_COLLECT_RECORDS = "app.collectRecords"
 
         @Volatile private var instance: AppPreferences? = null
 
-        fun get(context: Context): AppPreferences =
-            instance ?: synchronized(this) {
-                instance ?: AppPreferences(context.applicationContext).also { instance = it }
+        fun get(context: Context): AppPreferences {
+            val app = context.applicationContext
+            return instance?.takeIf { it.context === app } ?: synchronized(this) {
+                instance?.takeIf { it.context === app } ?: AppPreferences(app).also { instance = it }
             }
+        }
     }
 
     private val context = context.applicationContext
     private val prefs: SharedPreferences = context.getSharedPreferences(FILE_NAME, Context.MODE_PRIVATE)
+    private val _logBufferCapacity = MutableStateFlow(readLogBufferCapacity())
+    val logBufferCapacity = _logBufferCapacity.asStateFlow()
+
+    private fun readLogBufferCapacity() = me.kanadex.geometryos.audit.LogBufferCapacity.decode(prefs.all[K_LOG_BUFFER] as? String)
+
+    fun setLogBufferCapacity(value: me.kanadex.geometryos.audit.LogBufferCapacity) {
+        prefs.edit().putString(K_LOG_BUFFER, value.label).apply()
+        _logBufferCapacity.value = value
+    }
+
     private val _vmListOrder = MutableStateFlow(readVmListOrder())
     val vmListOrder = _vmListOrder.asStateFlow()
 
@@ -111,6 +124,7 @@ class AppPreferences private constructor(context: Context) {
 
     /** 备份还原之后重新读一遍，让 UI 立刻跟着变。 */
     fun reload() {
+        _logBufferCapacity.value = readLogBufferCapacity()
         _vmListOrder.value = readVmListOrder()
         _theme.value = readTheme()
         _hideLauncherIcon.value = prefs.getBoolean(K_HIDE_ICON, false)

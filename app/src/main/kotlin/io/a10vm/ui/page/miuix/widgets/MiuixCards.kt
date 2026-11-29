@@ -19,6 +19,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import me.kanadex.geometryos.shared.VmErrorTextPolicy
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.a10vm.ui.icons.AppMiuixIcons
@@ -43,6 +45,7 @@ fun MiuixStatusCard(
     modifier: Modifier = Modifier,
     actionText: String? = null,
     icon: ImageVector = AppMiuixIcons.Info,
+    logPreview: VmErrorTextPolicy.Preview? = null,
     onClick: () -> Unit,
 ) {
     val descTextColor = contentColor.copy(alpha = 0.8f)
@@ -83,6 +86,17 @@ fun MiuixStatusCard(
                     fontWeight = FontWeight.Medium,
                     color = descTextColor,
                 )
+                if (logPreview != null && logPreview.text.isNotBlank()) {
+                    Text(
+                        modifier = Modifier.fillMaxWidth(),
+                        text = logPreview.text,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = descTextColor,
+                        maxLines = logPreview.maxLines,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 if (actionText != null) {
                     Spacer(Modifier.height(36.dp))
                     Text(

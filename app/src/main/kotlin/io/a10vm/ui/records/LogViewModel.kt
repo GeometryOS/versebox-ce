@@ -1,9 +1,11 @@
-﻿// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 VerseBox contributors
 package io.a10vm.ui.records
 
 import android.content.Context
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
@@ -13,6 +15,12 @@ import kotlinx.coroutines.CoroutineScope
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
 import io.a10vm.records.RecordArchive
+import io.a10vm.records.RecordCollector
+import io.a10vm.records.RecordStatus
+import java.io.RandomAccessFile
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.onStart
 import io.a10vm.records.RecordExporter
 import io.a10vm.records.RecordStore
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -22,6 +30,8 @@ import kotlinx.coroutines.flow.asStateFlow
 /** 日志原文页的视图状态。 */
 data class LogState(
     val text: String = "正在读取…",
+    val lines: List<String> = emptyList(),
+    val live: Boolean = false,
     val canShare: Boolean = false,
     val message: String? = null,
 )
@@ -41,7 +51,7 @@ class LogViewModel(
     val state: StateFlow<LogState> = _state.asStateFlow()
 
     init {
-        load()
+        if (path == "key/operation.log") observeOperation() else load()
     }
 
     /** 读归档文本是 IO（最多 256 KB），不能占组合线程。 */
@@ -56,6 +66,46 @@ class LogViewModel(
             }
             _state.value = loaded
         }
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private fun observeOperation() {
+        scope.launch {
+            var offset = 0L
+            var finished = false
+            merge(store.changes, RecordCollector.operationChanges.filter { it == recordId })
+                .onStart { emit(0L) }
+                .collect {
+                    if (finished) return@collect
+                    val current = _state.value
+                    val loaded = withContext(Dispatchers.IO) {
+                        val record = store.find(recordId) ?: return@withContext LogState(text = "记录不存在")
+                        val live = record.status == RecordStatus.RUNNING
+                        val archive = RecordArchive.hasArchive(context, record)
+                        val source = RecordArchive.operationLog(context, record)
+                        if (source == null) return@withContext current.copy(live = live, canShare = archive)
+                        val batch = runCatching {
+                            RandomAccessFile(source, "r").use { input ->
+                                input.seek(offset)
+                                val bytes = ByteArray((input.length() - offset).coerceIn(0L, MAX_READ_BYTES).toInt())
+                                input.readFully(bytes)
+                                val end = bytes.lastIndexOf(10.toByte()) + 1
+                                if (end == 0) emptyList() else {
+                                    offset += end
+                                    String(bytes, 0, end, Charsets.UTF_8).dropLast(1).split('\n')
+                                }
+                            }
+                        }.getOrElse { return@withContext current.copy(message = "读取失败：" + it.message) }
+                        finished = !live
+                        current.copy(text = "", lines = current.lines + batch, live = live, canShare = archive, message = null)
+                    }
+                    _state.value = loaded
+                }
+        }
+    }
+
+    private companion object {
+        const val MAX_READ_BYTES = 2L * 1024 * 1024
     }
 
     fun share() {
@@ -73,6 +123,18 @@ class LogViewModel(
             }
             message?.let { _state.update { state -> state.copy(message = it) } }
         }
+    }
+}
+
+@Composable
+fun FollowLogBottom(state: LazyListState, lineCount: Int) {
+    val previousCount = androidx.compose.runtime.remember(state) { intArrayOf(0) }
+    val previousLayout = state.layoutInfo
+    val follow = previousCount[0] > 0 && !state.isScrollInProgress &&
+        previousLayout.totalItemsCount == previousCount[0] && !state.canScrollForward
+    androidx.compose.runtime.SideEffect { previousCount[0] = lineCount }
+    LaunchedEffect(lineCount) {
+        if (follow && lineCount > 0 && !state.isScrollInProgress) state.scrollToItem(lineCount - 1)
     }
 }
 

@@ -111,7 +111,14 @@ object SettingsBackup {
         val editor = prefs.edit()
         var applied = 0
         var ignored = 0
+        if (preview.entries.none { it.key == AppPreferences.K_LOG_BUFFER }) editor.remove(AppPreferences.K_LOG_BUFFER)
         for (entry in preview.entries) {
+            if (entry.key == AppPreferences.K_LOG_BUFFER) {
+                val capacity = me.kanadex.geometryos.audit.LogBufferCapacity.decode(entry.value.takeIf { entry.type == "s" })
+                editor.putString(entry.key, capacity.label)
+                applied++
+                continue
+            }
             when (entry.type) {
                 "s" -> editor.putString(entry.key, entry.value)
                 "b" -> editor.putBoolean(entry.key, entry.value.toBoolean())

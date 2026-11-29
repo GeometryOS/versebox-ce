@@ -151,7 +151,13 @@ class RomRepositoryWorkflowTest {
         assertNotNull(importedRecord.logDir)
         assertTrue(RecordArchive.entries(context, repair).any { it.path == "operation.log" })
         val failed = records.single { it.kind == RecordKind.ROM_CHECK }
-        assertTrue(RecordArchive.readText(context, failed, "operation.log").contains("stackTrace"))
+        val operation = RecordArchive.readText(context, failed, "operation.log")
+        assertTrue(operation.lineSequence().filter(String::isNotBlank).all {
+            it.startsWith("[") && it.contains("[record=${failed.id} seq=")
+        })
+        assertTrue(operation.contains("[ERROR]"))
+        assertTrue(operation.contains("| java.lang.IllegalStateException: fixture failure"))
+        assertTrue(operation.lineSequence().any { it.contains("| \tat ") })
 
         val second = repository.importFromUri(Uri.fromFile(createRomFixture(work, "different same-version payload"))) {}
         assertEquals(imported.row.key, second.row.key)
@@ -178,6 +184,54 @@ class RomRepositoryWorkflowTest {
         assertTrue(registry.setRomId(device.id, imported.row.key, payloadSha, imported.row.source.name))
         assertEquals(revision, repository.revision.value)
         assertEquals(romDir.canonicalFile, resolve()?.romRoot?.canonicalFile)
+    }
+
+    @Test
+    fun operationStreamKeepsSameVmRecordsIndependentThroughArchive() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val device = VmRegistry.get(context).create("android15")
+        val store = RecordStore.get(context)
+        val first = checkNotNull(RecordCollector.begin(context, device, null, RecordKind.IMPORT_FILES))
+        val second = checkNotNull(RecordCollector.begin(context, device, null, RecordKind.IMPORT_FILES))
+        assertEquals(RecordStatus.RUNNING, store.find(first)?.status)
+        val before = checkNotNull(RecordArchive.operationLog(context, checkNotNull(store.find(first)))).length()
+        RecordCollector.appendOperation(context, first, device, "copy", "step", "first marker")
+        RecordCollector.appendOperation(context, second, device, "copy", "step", "second marker")
+        val running = checkNotNull(store.find(first))
+        assertTrue(RecordArchive.keyEntries(context, running).single().bytes > before)
+        assertFalse(checkNotNull(RecordArchive.operationLog(context, running)).readText().contains("second marker"))
+        RecordCollector.finish(context, first, device, RecordKind.IMPORT_FILES, RecordStatus.FAILED, "first failure")
+        RecordCollector.finish(context, second, device, RecordKind.IMPORT_FILES, RecordStatus.SUCCESS, "second success")
+        val archived = checkNotNull(store.find(first))
+        assertEquals(RecordStatus.FAILED, archived.status)
+        assertEquals("first failure", archived.headline)
+        assertTrue(RecordArchive.entries(context, archived).none { it.path.startsWith("key/") })
+        val text = checkNotNull(RecordArchive.operationLog(context, archived)).readText()
+        assertTrue(text.contains("first marker"))
+        assertTrue(text.contains("first failure"))
+        assertFalse(text.contains("second marker"))
+        assertFalse(RecordCollector.pendingOperationLog(context, first).exists())
+    }
+
+    @Test
+    fun logBufferCapacityRoundTripsAndCollectsHostEvidence() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val preferences = io.a10vm.ui.settings.AppPreferences.get(context)
+        val backup = io.a10vm.ui.settings.SettingsBackup
+        val capacity = me.kanadex.geometryos.audit.LogBufferCapacity.K256
+        preferences.setLogBufferCapacity(capacity)
+        val saved = backup.parse(backup.exportPayload(context, "fixture", 1L))
+        preferences.setLogBufferCapacity(me.kanadex.geometryos.audit.LogBufferCapacity.M8)
+        backup.apply(context, saved)
+        preferences.reload()
+        assertEquals(capacity, preferences.logBufferCapacity.value)
+        val device = VmRegistry.get(context).create("android15")
+        val id = checkNotNull(RecordCollector.begin(context, device, null, RecordKind.IMPORT_FILES))
+        RecordCollector.appendOperation(context, id, device, "copy", "step", "fixture source")
+        RecordCollector.finish(context, id, device, RecordKind.IMPORT_FILES, RecordStatus.SUCCESS, "fixture done")
+        val collected = RecordCollector.collectRecent(context, device, null)
+        assertEquals(RecordKind.COLLECT_LOGS, collected.kind)
+        assertTrue(RecordArchive.readText(context, collected, "buffers/operation.log").contains("fixture source"))
     }
 
     @Test

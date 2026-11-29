@@ -8,7 +8,12 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import me.kanadex.geometryos.audit.LogBufferCapacity
+import androidx.compose.material3.DropdownMenuPopup
+import androidx.compose.material3.SelectableDropdownMenuItem
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.add
 import androidx.compose.foundation.layout.fillMaxSize
@@ -74,6 +79,8 @@ fun PreferredPage(
     val backdrop = sharedBackdrop ?: rememberMaterial3BlurBackdrop(useBlur)
     val preferences = rememberAppPreferences()
     val showVmBadge by preferences.showVmBadge.collectAsStateWithLifecycle()
+    val bufferCapacity by preferences.logBufferCapacity.collectAsStateWithLifecycle()
+    var bufferMenu by remember { mutableStateOf(false) }
 
     // 导出/还原：状态与 IO 在 ViewModel，页面只开系统文件选择器、只渲染结果。
     val backupViewModel = rememberSettingsBackupViewModel()
@@ -165,6 +172,23 @@ fun PreferredPage(
                             description = if (isIgnoring(context)) "已忽略，虚拟机不会被后台杀掉" else "未忽略，长时间运行可能被系统冻结",
                             onClick = { openBatterySettings(context) },
                         )
+                    }
+                    item {
+                        Box {
+                            NavigationItemWidget(icon = AppIcons.Info, title = "日志缓冲区大小",
+                                description = bufferCapacity.label, onClick = { bufferMenu = true })
+                            DropdownMenuPopup(expanded = bufferMenu, onDismissRequest = { bufferMenu = false }) {
+                                LogBufferCapacity.entries.forEachIndexed { index, capacity ->
+                                    SelectableDropdownMenuItem(selected = capacity == bufferCapacity,
+                                        text = { Text(capacity.label) },
+                                        shapes = MenuDefaults.itemShape(index = index, count = LogBufferCapacity.entries.size),
+                                        onClick = {
+                                            preferences.setLogBufferCapacity(capacity)
+                                            bufferMenu = false
+                                        })
+                                }
+                            }
+                        }
                     }
                 }
             }

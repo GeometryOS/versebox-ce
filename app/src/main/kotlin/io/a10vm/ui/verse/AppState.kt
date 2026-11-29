@@ -39,6 +39,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** 一台虚拟机的运行态。UI 只读这个结构，不再自己拆 Bundle。 */
+sealed interface LogCollectionState {
+    data object Idle : LogCollectionState
+    data object Working : LogCollectionState
+    data class Done(val recordId: Long, val message: String) : LogCollectionState
+    data class Failed(val message: String) : LogCollectionState
+}
+
 data class VmRuntime(
     val state: String = "IDLE",
     val detail: String = "",
@@ -103,6 +110,8 @@ data class RomFocus(
 class AppState(private val context: Context) {
     private val registry by lazy { VmRegistry.get(context) }
     private val roms = RomCatalog(context)
+    private val logCollection = MutableStateFlow<LogCollectionState>(LogCollectionState.Idle)
+    val logCollectionState: StateFlow<LogCollectionState> = logCollection.asStateFlow()
     /** ROM 仓库（扫描/导入/解包/删除的唯一入口，见 docs/rom-package/06）。 */
     private val romRepo = me.kanadex.geometryos.rom.RomRepository.get(context)
     private val _roms = MutableStateFlow<List<RomSpec>>(emptyList())
@@ -731,6 +740,25 @@ class AppState(private val context: Context) {
      *
      * 永远不在主线程做：一次维护要遍历会话目录、算归档大小，还可能删掉几个 GB。
      */
+    fun collectLogs(vmId: String) {
+        if (logCollection.value == LogCollectionState.Working) return
+        logCollection.value = LogCollectionState.Working
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val device = registry.find(vmId) ?: error("虚拟机不存在")
+                    RecordCollector.collectRecent(context, device, romOf(device))
+                }
+            }
+            logCollection.value = result.fold(
+                onSuccess = { LogCollectionState.Done(it.id, "日志已归档") },
+                onFailure = { LogCollectionState.Failed(it.message ?: "日志归档失败") },
+            )
+        }
+    }
+
+    fun dismissLogCollection() { logCollection.value = LogCollectionState.Idle }
+
     fun refreshAudit() {
         AuditBootstrap.scope.launch {
             AuditIndex.maintain(context, AuditTrigger.USER_REQUEST)

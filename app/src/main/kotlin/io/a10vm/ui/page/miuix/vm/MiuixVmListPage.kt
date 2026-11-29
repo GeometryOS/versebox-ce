@@ -54,6 +54,8 @@ import io.a10vm.ui.vm.startAndOpen
 import io.a10vm.ui.vm.vmBootingFx
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import androidx.compose.ui.text.style.TextOverflow
+import me.kanadex.geometryos.shared.VmErrorTextPolicy
 import me.kanadex.geometryos.shared.VmListOrder
 import me.kanadex.geometryos.shared.VmListProjection
 import me.kanadex.geometryos.shared.VmListRows
@@ -321,9 +323,12 @@ private fun MiuixVmCard(
                 style = MiuixTheme.textStyles.body2,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             )
-            if (runtime.detail.isNotBlank()) {
+            val preview = remember(runtime.detail) { VmErrorTextPolicy.preview(runtime.detail) }
+            if (preview.text.isNotBlank()) {
                 Text(
-                    text = runtime.detail,
+                    text = preview.text,
+                    maxLines = preview.maxLines,
+                    overflow = TextOverflow.Ellipsis,
                     style = MiuixTheme.textStyles.footnote2,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 )

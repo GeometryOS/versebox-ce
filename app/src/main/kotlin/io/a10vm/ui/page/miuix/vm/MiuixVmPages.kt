@@ -49,12 +49,14 @@ import io.a10vm.ui.theme.getMiuixAppBarColor
 import io.a10vm.ui.theme.rememberMiuixBlurBackdrop
 import io.a10vm.ui.theme.verseBoxMiuixBlurEffect
 import io.a10vm.ui.vm.CreateVmAction
+import me.kanadex.geometryos.shared.VmErrorTextPolicy
 import io.a10vm.ui.vm.VmActions
 import me.kanadex.geometryos.display.VmDisplayTexts
 import me.kanadex.geometryos.display.android.DisplaySettings
 import io.a10vm.ui.vm.rememberCreateVmViewModel
 import io.a10vm.ui.vm.startAndOpen
 import io.a10vm.ui.verse.LocalAppState
+import io.a10vm.ui.verse.LogCollectionState
 import io.a10vm.ui.verse.VmRuntime
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
@@ -181,6 +183,8 @@ fun MiuixVmManagePage(id: String, useBlur: Boolean) {
     }
     var showRename by remember { mutableStateOf(false) }
     var confirmStop by remember { mutableStateOf(false) }
+    val collection by appState.logCollectionState.collectAsStateWithLifecycle()
+    var confirmCollection by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
 
     val romTitle = appState.exactRomOf(device)?.title
@@ -212,7 +216,8 @@ fun MiuixVmManagePage(id: String, useBlur: Boolean) {
         VmActions.Tone.Active -> "虚拟机正在运行。关掉窗口也能从这里重新进入桌面。"
         VmActions.Tone.Busy -> "正在准备启动，窗口会自动弹出来，稍等一下就好。"
         VmActions.Tone.Idle -> "还没有启动。点下面的蓝色按钮启动这台虚拟机。"
-    } + if (runtime.detail.isBlank()) "" else "\n" + runtime.detail
+    }
+    val logPreview = remember(runtime.detail) { VmErrorTextPolicy.preview(runtime.detail) }
 
     val primaryLabel = VmActions.launchLabel(runtime) + "虚拟机"
     // 分辨率这一行的小标题：由策略库按「这台虚拟机的模式 + 宿主真实几何」算出来，
@@ -232,6 +237,7 @@ fun MiuixVmManagePage(id: String, useBlur: Boolean) {
                 modifier = Modifier.miuixCardInset(),
                 title = VmActions.stateLabel(runtime),
                 description = statusDetail,
+                logPreview = logPreview,
                 containerColor = statusContainer,
                 contentColor = statusContent,
                 iconTint = statusContent,
@@ -374,6 +380,7 @@ fun MiuixVmManagePage(id: String, useBlur: Boolean) {
                     navigator.popUntil { it is Route.Main }
                 },
             )
+            BasicComponent(title = "收集宿主日志并归档", summary = "收集当前实例缓冲区中的宿主日志", onClick = { confirmCollection = true })
             BasicComponent(
                 title = "删除这台虚拟机",
                 summary = "数据目录会被一并删除，不可恢复",
@@ -395,6 +402,21 @@ fun MiuixVmManagePage(id: String, useBlur: Boolean) {
             },
         )
     }
+
+    MiuixConfirmDialog(show = confirmCollection, title = "收集宿主日志？",
+        message = "将当前实例的宿主启动与操作日志保存到记录中心。", confirmText = "收集",
+        onConfirm = { confirmCollection = false; appState.collectLogs(id) },
+        onDismissRequest = { confirmCollection = false })
+    io.a10vm.ui.page.miuix.widgets.MiuixBlockingLoadingDialog(
+        visible = collection == LogCollectionState.Working, text = "正在归档日志…")
+    val collectionMessage = when (val result = collection) {
+        is LogCollectionState.Done -> result.message
+        is LogCollectionState.Failed -> result.message
+        else -> null
+    }
+    MiuixConfirmDialog(show = collectionMessage != null, title = "收集宿主日志",
+        message = collectionMessage.orEmpty(), confirmText = "确定",
+        onConfirm = appState::dismissLogCollection, onDismissRequest = appState::dismissLogCollection)
 
     MiuixConfirmDialog(
         show = confirmStop,

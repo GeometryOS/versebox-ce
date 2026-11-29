@@ -20,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTopAppBarState
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -29,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.a10vm.ui.icons.AppIcons
 import io.a10vm.ui.navigation.LocalNavigator
+import io.a10vm.ui.records.FollowLogBottom
 import io.a10vm.ui.records.rememberLogViewModel
 import io.a10vm.ui.theme.getMaterial3AppBarColor
 import io.a10vm.ui.theme.rememberMaterial3BlurBackdrop
@@ -53,6 +55,7 @@ fun RecordLogPage(recordId: Long, path: String, useBlur: Boolean) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
     val backdrop = rememberMaterial3BlurBackdrop(useBlur)
     val listState = rememberLazyListState()
+    FollowLogBottom(listState, state.lines.size)
 
     Scaffold(
         modifier = Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -88,7 +91,11 @@ fun RecordLogPage(recordId: Long, path: String, useBlur: Boolean) {
                 bottom = paddingValues.calculateBottomPadding() + 16.dp,
             ),
         ) {
-            item {
+            itemsIndexed(state.lines, key = { index, _ -> index }) { _, line ->
+                Text(line, modifier = Modifier.padding(horizontal = 16.dp),
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
+            }
+            if (state.text.isNotEmpty() || state.message != null) item {
                 Card(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
                     Column(
                         modifier = Modifier.padding(16.dp),

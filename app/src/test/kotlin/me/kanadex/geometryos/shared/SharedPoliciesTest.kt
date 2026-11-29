@@ -16,6 +16,16 @@ class SharedPoliciesTest {
     private val now = Instant.parse("2026-11-28T08:00:00Z").toEpochMilli()
     private val day = TimeUnit.DAYS.toMillis(1)
 
+    @Test fun boundsAndSanitizesVmErrorTextByCodePoint() {
+        val source = "bad\u0000\u202E" + "😀".repeat(350)
+        val result = VmErrorTextPolicy.preview(source)
+        assertEquals(3, result.maxLines)
+        assertTrue(result.text.startsWith("bad\uFFFD\uFFFD"))
+        assertTrue(result.text.endsWith("…"))
+        assertEquals(350, result.text.codePointCount(0, result.text.length) - 1)
+        assertEquals("one\ntwo", VmErrorTextPolicy.preview("one\r\ntwo").text)
+    }
+
     @Test fun groupsAtEveryBoundaryAndSortsWithinGroups() {
         val ages = listOf(0L, 1L, 7L, 30L, 183L, 365L)
         val times = ages.map { now - it * day }

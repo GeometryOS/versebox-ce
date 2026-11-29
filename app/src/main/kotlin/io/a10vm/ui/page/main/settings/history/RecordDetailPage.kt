@@ -142,9 +142,16 @@ fun RecordDetailPage(id: Long, useBlur: Boolean) {
                     item {
                         NavigationItemWidget(
                             icon = AppIcons.Info,
-                           // title = record.headline,
                             title = "结论",
                             description = record.status.label + record.kind.label,
+                            onClick = {},
+                        )
+                    }
+                    item {
+                        NavigationItemWidget(
+                            icon = AppIcons.Info,
+                            title = "描述",
+                            description = record.headline,
                             onClick = {},
                         )
                     }
@@ -244,6 +251,22 @@ fun RecordDetailPage(id: Long, useBlur: Boolean) {
                                     title = line,
                                     description = "",
                                     onClick = {},
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            if (state.keyEntries.isNotEmpty()) {
+                item {
+                    SegmentedColumn(title = "关键日志") {
+                        state.keyEntries.forEach { entry ->
+                            item {
+                                NavigationItemWidget(
+                                    icon = AppIcons.Info,
+                                    title = entry.path.substringAfterLast('/'),
+                                    description = state.evidence.entrySummary(entry.bytes, entry.originalBytes, entry.truncated),
+                                    onClick = { navigator.push(Route.RecordLog(record.id, entry.path)) },
                                 )
                             }
                         }

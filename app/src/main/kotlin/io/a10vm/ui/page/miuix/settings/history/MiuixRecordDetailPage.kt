@@ -133,6 +133,7 @@ fun MiuixRecordDetailPage(id: Long, useBlur: Boolean) {
         item {
             Card(modifier = Modifier.miuixCardInset()) {
                 BasicComponent(title = "结论", summary = record.status.label + record.kind.label)
+                BasicComponent(title = "描述", summary = record.headline)
                 BasicComponent(title = "设备", summary = record.vmName)
                 BasicComponent(
                     title = "ROM",
@@ -214,6 +215,20 @@ fun MiuixRecordDetailPage(id: Long, useBlur: Boolean) {
             }
         }
 
+        if (state.keyEntries.isNotEmpty()) {
+            item { SmallTitle("关键日志") }
+            item {
+                Card(modifier = Modifier.miuixCardInset()) {
+                    state.keyEntries.forEach { entry ->
+                        BasicComponent(
+                            title = entry.path.substringAfterLast('/'),
+                            summary = state.evidence.entrySummary(entry.bytes, entry.originalBytes, entry.truncated),
+                            onClick = { navigator.push(Route.RecordLog(record.id, entry.path)) },
+                        )
+                    }
+                }
+            }
+        }
         item { SmallTitle("日志原文") }
         item {
             Card(modifier = Modifier.miuixCardInset()) {

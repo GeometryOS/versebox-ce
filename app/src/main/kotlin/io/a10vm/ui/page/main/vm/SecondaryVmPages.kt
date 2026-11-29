@@ -74,8 +74,10 @@ import me.kanadex.geometryos.display.VmDisplayTexts
 import me.kanadex.geometryos.display.android.DisplaySettings
 import me.kanadex.geometryos.rom.RomKeys
 import me.kanadex.geometryos.rom.RomTexts
+import me.kanadex.geometryos.shared.VmErrorTextPolicy
 import io.a10vm.ui.vm.VmActions
 import io.a10vm.ui.verse.LocalAppState
+import io.a10vm.ui.verse.LogCollectionState
 import io.a10vm.ui.verse.VmRuntime
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import androidx.compose.ui.platform.LocalFocusManager
@@ -232,6 +234,8 @@ fun VmManagePage(id: String, useBlur: Boolean) {
     }
     var showRename by remember { mutableStateOf(false) }
     var confirmStop by remember { mutableStateOf(false) }
+    val collection by appState.logCollectionState.collectAsStateWithLifecycle()
+    var confirmCollection by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
 
     val romTitle = appState.exactRomOf(device)?.title
@@ -263,7 +267,8 @@ fun VmManagePage(id: String, useBlur: Boolean) {
         VmActions.Tone.Active -> "虚拟机正在运行。关掉窗口也能从这里重新进入桌面。"
         VmActions.Tone.Busy -> "正在准备启动，窗口会自动弹出来，稍等一下就好。"
         VmActions.Tone.Idle -> "还没有启动。点下面的蓝色按钮启动这台虚拟机。"
-    } + if (runtime.detail.isBlank()) "" else "\n" + runtime.detail
+    }
+    val logPreview = remember(runtime.detail) { VmErrorTextPolicy.preview(runtime.detail) }
     val primaryLabel = VmActions.launchLabel(runtime) + "虚拟机"
     // 分辨率这一行的小标题由策略库算（模式 + 宿主真实几何），页面不拼字符串。
     val displaySummary = remember(device?.id, device?.displayMode) {
@@ -344,6 +349,16 @@ fun VmManagePage(id: String, useBlur: Boolean) {
                                 fontWeight = FontWeight.Medium,
                                 color = statusContent.copy(alpha = 0.8f),
                             )
+                            if (logPreview.text.isNotBlank()) {
+                                Text(
+                                    text = logPreview.text,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = statusContent.copy(alpha = 0.8f),
+                                    maxLines = logPreview.maxLines,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                )
+                            }
                             Spacer(Modifier.height(36.dp))
                             Text(
                                 text = "系统：" + (romTitle ?: device?.romId ?: "未知"),
@@ -513,6 +528,10 @@ fun VmManagePage(id: String, useBlur: Boolean) {
                         )
                     }
                     item {
+                        NavigationItemWidget(icon = AppIcons.Info, title = "收集宿主日志并归档",
+                            description = "收集当前实例缓冲区中的宿主日志", onClick = { confirmCollection = true })
+                    }
+                    item {
                         NavigationItemWidget(
                             icon = AppIcons.Delete,
                             title = "删除这台虚拟机",
@@ -552,6 +571,25 @@ fun VmManagePage(id: String, useBlur: Boolean) {
             dismissButton = { TextButton(onClick = { confirmStop = false }) { Text("取消") } },
         )
     }
+
+    if (confirmCollection) AlertDialog(
+        onDismissRequest = { confirmCollection = false }, title = { Text("收集宿主日志？") },
+        text = { Text("将当前实例的宿主启动与操作日志保存到记录中心。") },
+        confirmButton = { TextButton(onClick = { confirmCollection = false; appState.collectLogs(id) }) { Text("收集") } },
+        dismissButton = { TextButton(onClick = { confirmCollection = false }) { Text("取消") } },
+    )
+    io.a10vm.ui.page.main.widget.setting.BlockingLoadingIndicator(
+        visible = collection == LogCollectionState.Working, text = "正在归档日志…", backdrop = backdrop)
+    val collectionMessage = when (val result = collection) {
+        is LogCollectionState.Done -> result.message
+        is LogCollectionState.Failed -> result.message
+        else -> null
+    }
+    if (collectionMessage != null) AlertDialog(
+        onDismissRequest = appState::dismissLogCollection, title = { Text("收集宿主日志") },
+        text = { Text(collectionMessage) },
+        confirmButton = { TextButton(onClick = appState::dismissLogCollection) { Text("确定") } },
+    )
 
     if (confirmDelete && device != null) {
         AlertDialog(

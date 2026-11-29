@@ -10,6 +10,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
 import io.a10vm.records.LogDigest
 import io.a10vm.records.RecordArchive
+import io.a10vm.records.RecordCollector
 import io.a10vm.records.RecordExporter
 import io.a10vm.records.RecordKind
 import io.a10vm.records.RecordStatus
@@ -33,6 +34,7 @@ data class RecordDetailState(
     val record: VmRecord? = null,
     val milestones: List<String> = emptyList(),
     val entries: List<RecordArchive.Entry> = emptyList(),
+    val keyEntries: List<RecordArchive.Entry> = emptyList(),
     /** 证据完整性（来自 manifest.json）；页面只渲染它，不自己判断。 */
     val evidence: RecordEvidence = RecordEvidence(),
     val message: String? = null,
@@ -75,6 +77,15 @@ class RecordDetailViewModel(
     init {
         refresh()
         scope.launch { store.changes.collect { refresh() } }
+        scope.launch {
+            RecordCollector.operationChanges.collect { changedId ->
+                if (changedId != id) return@collect
+                val record = state.value.record ?: return@collect
+                if (record.status != RecordStatus.RUNNING) return@collect
+                val entries = withContext(Dispatchers.IO) { RecordArchive.keyEntries(context, record) }
+                _state.update { if (it.record == record) it.copy(keyEntries = entries) else it }
+            }
+        }
     }
 
     fun dispatch(action: RecordDetailAction) {
@@ -109,7 +120,7 @@ class RecordDetailViewModel(
                     .getOrDefault(emptyList())
                 val evidence = runCatching { RecordArchive.evidence(context, record) }
                     .getOrDefault(RecordEvidence())
-                Snapshot(record, milestones, entries, evidence)
+                Snapshot(record, milestones, entries, RecordArchive.keyEntries(context, record), evidence)
             }
             if (snapshot == null) {
                 _state.value = RecordDetailState(isLoading = false)
@@ -119,6 +130,7 @@ class RecordDetailViewModel(
                         record = snapshot.record,
                         milestones = snapshot.milestones,
                         entries = snapshot.entries,
+                        keyEntries = snapshot.keyEntries,
                         evidence = snapshot.evidence,
                         isLoading = false,
                     )
@@ -131,6 +143,7 @@ class RecordDetailViewModel(
         val record: VmRecord,
         val milestones: List<String>,
         val entries: List<RecordArchive.Entry>,
+        val keyEntries: List<RecordArchive.Entry>,
         val evidence: RecordEvidence,
     )
 
