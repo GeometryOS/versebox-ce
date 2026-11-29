@@ -61,46 +61,6 @@ internal class LogRing(
         return LogSnapshot(text, text.toByteArray(Charsets.UTF_8).size, evicted, oversized)
     }
 
-    /** 当前字节数与已淘汰字节数，不含内容，用来给详情页列缓冲用量。 */
-    @Synchronized
-    fun usage(): ChannelUsage {
-        val retained = segments().sumOf { fs.size(it) }.toInt()
-        return ChannelUsage(retained, counters().first)
-    }
-
-    /**
-     * 从绝对偏移 [cursor] 起读新内容，给详情页的实时预览用。
-     *
-     * 只返回整行：末尾没写完的一行留到下一次，否则界面会先画半行再补成一行。
-     * 淘汰把游标推到保留区起点时，中间丢掉的字节数由 [LogChunk.droppedBytes] 如实报出。
-     */
-    @Synchronized
-    fun readFrom(cursor: Long): LogChunk {
-        val segments = segments().map { it to fs.size(it) }
-        val start = counters().first
-        val end = start + segments.sumOf { it.second }
-        if (segments.isEmpty() || cursor >= end) return LogChunk("", end, 0L)
-        val dropped = if (cursor < start) start - cursor else 0L
-        var skip = cursor.coerceAtLeast(start) - start
-        val builder = StringBuilder()
-        for ((path, size) in segments) {
-            if (skip >= size) {
-                skip -= size
-                continue
-            }
-            val bytes = fs.readText(path, size.coerceAtLeast(1L)).toByteArray(Charsets.UTF_8)
-            val from = skip.toInt().coerceIn(0, bytes.size)
-            builder.append(String(bytes, from, bytes.size - from, Charsets.UTF_8))
-            skip = 0L
-        }
-        val text = builder.toString()
-        val lastBreak = text.lastIndexOf('\n')
-        if (lastBreak < 0) return LogChunk("", end - text.toByteArray(Charsets.UTF_8).size, dropped)
-        val complete = text.substring(0, lastBreak + 1)
-        val tailBytes = text.substring(lastBreak + 1).toByteArray(Charsets.UTF_8).size
-        return LogChunk(complete, end - tailBytes, dropped)
-    }
-
     @Synchronized
     fun clear() {
         runCatching { fs.deleteRecursively(directory) }
@@ -191,8 +151,3 @@ data class LogSnapshot(
         return copy(text = String(slice, Charsets.UTF_8), bytes = slice.size)
     }
 }
-/** 缓冲用量：保留区字节数与已淘汰字节数。 */
-data class ChannelUsage(val bytes: Int, val evictedBytes: Long = 0L)
-
-/** 增量读取结果。[cursor] 是下一次调用要传回来的位置。 */
-data class LogChunk(val text: String, val cursor: Long, val droppedBytes: Long = 0L)
