@@ -13,8 +13,11 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.add
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,6 +31,7 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -39,6 +43,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SmallExtendedFloatingActionButton
 import androidx.compose.material3.Text
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTopAppBarState
@@ -55,6 +61,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -269,6 +276,8 @@ fun VmManagePage(id: String, useBlur: Boolean) {
         VmActions.Tone.Idle -> "还没有启动。点下面的蓝色按钮启动这台虚拟机。"
     }
     val logPreview = remember(runtime.detail) { VmErrorTextPolicy.preview(runtime.detail) }
+    val statsSummary = device?.bootAt?.takeIf { it > 0L }
+        ?.let { me.kanadex.geometryos.shared.TimestampText.dateTime(it) } ?: "尚未成功启动"
     val primaryLabel = VmActions.launchLabel(runtime) + "虚拟机"
     // 分辨率这一行的小标题由策略库算（模式 + 宿主真实几何），页面不拼字符串。
     val displaySummary = remember(device?.id, device?.displayMode) {
@@ -383,7 +392,35 @@ fun VmManagePage(id: String, useBlur: Boolean) {
                 }
             }
 
-            // 3. 「显示」分组：位于启动主按钮与「运行」之间（docs/display-settings/02 §2）。
+            // 3. 名称与运行统计：与主页数字卡同一解剖，放在启动按钮与「显示」之间。
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .height(IntrinsicSize.Min),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    VmFactCard(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                        title = "重命名",
+                        value = device?.name ?: "虚拟机",
+                        onClick = { showRename = true },
+                    )
+                    VmFactCard(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                        title = "运行统计",
+                        value = statsSummary,
+                        onClick = { navigator.push(Route.VmStats(id)) },
+                    )
+                }
+            }
+
+            // 4. 「显示」分组：位于启动主按钮与「运行」之间（docs/display-settings/02 §2）。
             item {
                 SegmentedColumn(title = VmDisplayTexts.GROUP) {
                     item {
@@ -397,7 +434,7 @@ fun VmManagePage(id: String, useBlur: Boolean) {
                 }
             }
 
-            // 4. 操作分组。「运行」的第一行固定是 ROM 版本管理（docs/rom-package/14-版本管理/01 §2）：
+            // 5. 操作分组。「运行」的第一行固定是 ROM 版本管理（docs/rom-package/14-版本管理/01 §2）：
             //    它是"换系统"的入口，排在诊断类动作之前。
             item {
                 SegmentedColumn(title = "运行") {
@@ -408,14 +445,6 @@ fun VmManagePage(id: String, useBlur: Boolean) {
                             description = romVersionSummary,
                             // 与 Miuix 分支、与「分辨率」页同一条路径：直接 push 一个 NavPage，走标准转场。
                             onClick = { navigator.push(Route.VmRomVersion(id)) },
-                        )
-                    }
-                    item {
-                        NavigationItemWidget(
-                            icon = AppIcons.Active,
-                            title = "运行统计",
-                            description = device?.bootAt?.takeIf { it > 0L }?.let { me.kanadex.geometryos.shared.TimestampText.dateTime(it) } ?: "尚未成功启动",
-                            onClick = { navigator.push(Route.VmStats(id)) },
                         )
                     }
                     item {
@@ -432,14 +461,6 @@ fun VmManagePage(id: String, useBlur: Boolean) {
                             title = "测试桌面",
                             description = "只验证桌面能不能起来",
                             onClick = { appState.checkDesktop(id) },
-                        )
-                    }
-                    item {
-                        NavigationItemWidget(
-                            icon = AppIcons.Edit,
-                            title = "重命名",
-                            description = "只改显示名，不移动数据目录",
-                            onClick = { showRename = true },
                         )
                     }
                 }
@@ -609,5 +630,45 @@ fun VmManagePage(id: String, useBlur: Boolean) {
                 TextButton(onClick = { confirmDelete = false }) { Text("取消") }
             },
         )
+    }
+}
+
+/**
+ * 一张「大字数值 + 小字标签」的卡，与主页数字卡同一解剖。
+ *
+ * 大字随内容收缩，下限 18sp：虚拟机名可能很长，但缩到标签字号就等于换了一种信息层级。
+ */
+@Composable
+private fun VmFactCard(modifier: Modifier = Modifier, title: String, value: String, onClick: () -> Unit) {
+    ElevatedCard(
+        onClick = onClick,
+        modifier = modifier,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceBright),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            BasicText(
+                text = value,
+                maxLines = 1,
+                style = MaterialTheme.typography.headlineMedium.copy(color = MaterialTheme.colorScheme.primary),
+                autoSize = TextAutoSize.StepBased(
+                    minFontSize = 18.sp,
+                    maxFontSize = MaterialTheme.typography.headlineMedium.fontSize,
+                    stepSize = 1.sp,
+                ),
+            )
+            Text(
+                modifier = Modifier.fillMaxWidth(),
+                text = title,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+        }
     }
 }

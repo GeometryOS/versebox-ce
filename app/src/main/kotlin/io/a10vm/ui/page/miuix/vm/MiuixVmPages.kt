@@ -4,8 +4,13 @@ package io.a10vm.ui.page.miuix.vm
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -26,8 +31,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalUriHandler
@@ -73,6 +84,7 @@ import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.utils.PressFeedbackType
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 import top.yukonga.miuix.kmp.window.WindowDialog
@@ -160,7 +172,8 @@ fun MiuixCreateVmPage(useBlur: Boolean, route: Route.CreateVm) {
  * 版式：
  * 1. 顶部状态卡 —— 与主页「子系统限制」卡同一解剖，直接反映 运行中 / 正在准备 / 未运行 / 操作未完成；
  * 2. 卡片与列表之间的**强调色主按钮** —— 未运行=启动虚拟机，运行中=进入桌面，忙碌=禁用；
- * 3. 下面才是分组的操作列表（停止 / 检查 / 测试桌面 / 重命名 / 导入 / 相机麦克风 / 记录 / 删除）。
+ * 3. 名称与运行统计两张事实卡 —— 与主页数字卡同一解剖，紧跟在主按钮之后；
+ * 4. 下面才是分组的操作列表（显示 / 停止 / 检查 / 测试桌面 / 导入 / 相机麦克风 / 记录 / 删除）。
  *
  * 可用性统一由 [VmActions] 判断，间距由 [MiuixSettingsScaffold] + [miuixSection] 统一给。
  */
@@ -218,6 +231,8 @@ fun MiuixVmManagePage(id: String, useBlur: Boolean) {
         VmActions.Tone.Idle -> "还没有启动。点下面的蓝色按钮启动这台虚拟机。"
     }
     val logPreview = remember(runtime.detail) { VmErrorTextPolicy.preview(runtime.detail) }
+    val statsSummary = device?.bootAt?.takeIf { it > 0L }
+        ?.let { me.kanadex.geometryos.shared.TimestampText.dateTime(it) } ?: "尚未成功启动"
 
     val primaryLabel = VmActions.launchLabel(runtime) + "虚拟机"
     // 分辨率这一行的小标题：由策略库按「这台虚拟机的模式 + 宿主真实几何」算出来，
@@ -259,7 +274,35 @@ fun MiuixVmManagePage(id: String, useBlur: Boolean) {
             }
         }
 
-        // 3. 「显示」分组：位于启动主按钮与「运行」之间（docs/display-settings/02 §2）。
+        // 3. 名称与运行统计：与主页数字卡同一解剖，放在启动按钮与「显示」之间。
+        item {
+            Row(
+                modifier = Modifier
+                    .miuixCardInset()
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                MiuixVmFactCard(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    title = "重命名",
+                    value = device?.name ?: "虚拟机",
+                    onClick = { showRename = true },
+                )
+                MiuixVmFactCard(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    title = "运行统计",
+                    value = statsSummary,
+                    onClick = { navigator.push(Route.VmStats(id)) },
+                )
+            }
+        }
+
+        // 4. 「显示」分组：位于启动主按钮与「运行」之间（docs/display-settings/02 §2）。
         miuixSection(VmDisplayTexts.GROUP) {
             BasicComponent(
                 title = VmDisplayTexts.TITLE,
@@ -268,7 +311,7 @@ fun MiuixVmManagePage(id: String, useBlur: Boolean) {
             )
         }
 
-        // 4. 操作分组。「运行」的第一行固定是 ROM 版本管理（docs/rom-package/14-版本管理/01 §2）。
+        // 5. 操作分组。「运行」的第一行固定是 ROM 版本管理（docs/rom-package/14-版本管理/01 §2）。
         miuixSection("运行") {
             BasicComponent(
                 title = me.kanadex.geometryos.rom.RomTexts.VERSION_ENTRY_TITLE,
@@ -277,11 +320,6 @@ fun MiuixVmManagePage(id: String, useBlur: Boolean) {
                 // 不许走 AppState 请求：请求路径为了回到 Main 会先 popUntil 再 push，
                 // 用户看到的是硬切、没有转场（docs/ui-rework/01 §1.1 第 3 条）。
                 onClick = { navigator.push(Route.VmRomVersion(id)) },
-            )
-            BasicComponent(
-                title = "运行统计",
-                summary = device?.bootAt?.takeIf { it > 0L }?.let { me.kanadex.geometryos.shared.TimestampText.dateTime(it) } ?: "尚未成功启动",
-                onClick = { navigator.push(Route.VmStats(id)) },
             )
             BasicComponent(
                 title = "检查运行环境",
@@ -294,11 +332,6 @@ fun MiuixVmManagePage(id: String, useBlur: Boolean) {
                 summary = "只验证桌面能不能起来",
                 enabled = VmActions.canInspect(runtime),
                 onClick = { appState.checkDesktop(id) },
-            )
-            BasicComponent(
-                title = "重命名",
-                summary = "只改显示名，不移动数据目录",
-                onClick = { showRename = true },
             )
         }
 
@@ -448,4 +481,44 @@ fun MiuixVmManagePage(id: String, useBlur: Boolean) {
         },
         onDismissRequest = { confirmDelete = false },
     )
+}
+
+/**
+ * 一张「小字标签 + 大字数值」的卡，与主页数字卡同一解剖。
+ *
+ * 大字随内容收缩，下限 18sp：虚拟机名可能很长，但缩到标签字号就等于换了一种信息层级。
+ */
+@Composable
+private fun MiuixVmFactCard(modifier: Modifier = Modifier, title: String, value: String, onClick: () -> Unit) {
+    Card(
+        modifier = modifier,
+        insideMargin = PaddingValues(16.dp),
+        onClick = onClick,
+        showIndication = true,
+        pressFeedbackType = PressFeedbackType.Tilt,
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.SpaceBetween,
+            horizontalAlignment = Alignment.Start,
+        ) {
+            Text(
+                modifier = Modifier.fillMaxWidth(),
+                text = title,
+                fontWeight = FontWeight.Medium,
+                fontSize = 15.sp,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            )
+            BasicText(
+                text = value,
+                maxLines = 1,
+                style = TextStyle(
+                    fontSize = 26.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MiuixTheme.colorScheme.onSurface,
+                ),
+                autoSize = TextAutoSize.StepBased(minFontSize = 18.sp, maxFontSize = 26.sp, stepSize = 1.sp),
+            )
+        }
+    }
 }

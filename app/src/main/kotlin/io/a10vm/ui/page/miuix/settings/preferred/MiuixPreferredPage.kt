@@ -8,16 +8,10 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import me.kanadex.geometryos.audit.LogBufferCapacity
-import top.yukonga.miuix.kmp.basic.DropdownImpl
-import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.ListPopupColumn
-import top.yukonga.miuix.kmp.basic.PopupPositionProvider
-import top.yukonga.miuix.kmp.window.WindowListPopup
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.basic.ArrowUpDown
+import top.yukonga.miuix.kmp.basic.DropdownItem
+import top.yukonga.miuix.kmp.preference.WindowSpinnerPreference
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -67,7 +61,7 @@ fun MiuixPreferredPage(
     val collectRecords by preferences.collectRecords.collectAsStateWithLifecycle()
     val showVmBadge by preferences.showVmBadge.collectAsStateWithLifecycle()
     val bufferCapacity by preferences.logBufferCapacity.collectAsStateWithLifecycle()
-    var bufferMenu by remember { mutableStateOf(false) }
+    val capacityItems = remember { LogBufferCapacity.entries.map { DropdownItem(title = it.label) } }
 
     // 设置的导出/还原：状态与 IO 都在 ViewModel，页面只开系统文件选择器、只渲染结果。
     val backupViewModel = rememberSettingsBackupViewModel()
@@ -122,26 +116,16 @@ fun MiuixPreferredPage(
                 summary = if (isIgnoring(context)) "已忽略，虚拟机不会被后台杀掉" else "未忽略，长时间运行可能被系统冻结",
                 onClick = { openBatterySettings(context) },
             )
-            Box {
-                BasicComponent(
-                    title = "日志缓冲区大小",
-                    summary = bufferCapacity.label,
-                    endActions = { Icon(MiuixIcons.Basic.ArrowUpDown, contentDescription = null) },
-                    onClick = { bufferMenu = true },
-                )
-                WindowListPopup(show = bufferMenu, alignment = PopupPositionProvider.Align.End,
-                    onDismissRequest = { bufferMenu = false }) {
-                    ListPopupColumn {
-                        LogBufferCapacity.entries.forEachIndexed { index, capacity ->
-                            DropdownImpl(text = capacity.label, optionSize = LogBufferCapacity.entries.size,
-                                isSelected = capacity == bufferCapacity, index = index, onSelectedIndexChange = {
-                                    preferences.setLogBufferCapacity(capacity)
-                                    bufferMenu = false
-                                })
-                        }
-                    }
-                }
-            }
+            // 与主题设置页的「UI 引擎」同一控件：按下保持、选中项与弹出层都由库负责，
+            // 自己拼 ListPopupColumn 会丢掉按下保持这一层反馈。
+            WindowSpinnerPreference(
+                title = "日志缓冲区大小",
+                items = capacityItems,
+                selectedIndex = LogBufferCapacity.entries.indexOf(bufferCapacity),
+                onSelectedIndexChange = { index ->
+                    LogBufferCapacity.entries.getOrNull(index)?.let(preferences::setLogBufferCapacity)
+                },
+            )
         }
 
         miuixSection("实验性功能") {
