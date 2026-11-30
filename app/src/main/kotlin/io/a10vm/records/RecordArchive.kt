@@ -81,6 +81,10 @@ object RecordArchive {
 
     fun hasArchive(context: Context, record: VmRecord): Boolean = dir(context, record) != null
 
+    /** 可分享/导出的判据：归档里至少有一个日志文件；只有 manifest 的空壳不算。 */
+    fun canExport(context: Context, record: VmRecord): Boolean =
+        entries(context, record).isNotEmpty() || keyEntries(context, record).isNotEmpty()
+
     fun operationLog(context: Context, record: VmRecord): File? {
         val archive = dir(context, record)?.resolve("key/operation.log")
         return archive?.takeIf { it.isFile }

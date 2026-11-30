@@ -104,16 +104,24 @@ fun MiuixRecordDetailPage(id: Long, useBlur: Boolean) {
             }
             // 分享直接开系统面板，系统面板本身就是确认
             IconButton(
-                enabled = state.entries.isNotEmpty(),
+                enabled = state.canExport,
                 onClick = { viewModel.dispatch(RecordDetailAction.Share) },
             ) {
-                Icon(imageVector = AppIcons.Share, contentDescription = "分享")
+                Icon(
+                    imageVector = AppIcons.Share,
+                    contentDescription = "分享",
+                    tint = actionTint(state.canExport),
+                )
             }
             IconButton(
-                enabled = state.entries.isNotEmpty(),
+                enabled = state.canExport,
                 onClick = { viewModel.exportName()?.let(exportLauncher::launch) },
             ) {
-                Icon(imageVector = AppIcons.Download, contentDescription = "导出")
+                Icon(
+                    imageVector = AppIcons.Download,
+                    contentDescription = "导出",
+                    tint = actionTint(state.canExport),
+                )
             }
         },
     ) {
@@ -269,6 +277,10 @@ fun MiuixRecordDetailPage(id: Long, useBlur: Boolean) {
         onDismissRequest = { deleteConfirm = false },
     )
 }
+
+@Composable
+private fun actionTint(enabled: Boolean) =
+    if (enabled) MiuixTheme.colorScheme.onSurface else MiuixTheme.colorScheme.disabledOnSurface
 
 private fun formatTime(millis: Long): String =
     SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(millis))

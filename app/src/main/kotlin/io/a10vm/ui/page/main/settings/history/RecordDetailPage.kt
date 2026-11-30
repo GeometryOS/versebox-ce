@@ -95,13 +95,13 @@ fun RecordDetailPage(id: Long, useBlur: Boolean) {
                         Icon(AppIcons.Delete, contentDescription = "删除")
                     }
                     IconButton(
-                        enabled = state.entries.isNotEmpty(),
+                        enabled = state.canExport,
                         onClick = { viewModel.dispatch(RecordDetailAction.Share) },
                     ) {
                         Icon(AppIcons.Share, contentDescription = "分享")
                     }
                     IconButton(
-                        enabled = state.entries.isNotEmpty(),
+                        enabled = state.canExport,
                         onClick = { viewModel.exportName()?.let(exportLauncher::launch) },
                     ) {
                         Icon(AppIcons.Download, contentDescription = "导出")

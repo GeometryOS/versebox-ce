@@ -40,6 +40,8 @@ data class RecordDetailState(
     val message: String? = null,
     /** 首帧还没读盘完（查询 + 读归档都在 IO），页面据此不要显示「记录不存在」。 */
     val isLoading: Boolean = true,
+    /** 有日志文件才允许分享/导出；只有 manifest 的归档也属于不可分享。 */
+    val canExport: Boolean = false,
 )
 
 /** 记录详情能发生的全部动作。 */
@@ -83,7 +85,10 @@ class RecordDetailViewModel(
                 val record = state.value.record ?: return@collect
                 if (record.status != RecordStatus.RUNNING) return@collect
                 val entries = withContext(Dispatchers.IO) { RecordArchive.keyEntries(context, record) }
-                _state.update { if (it.record == record) it.copy(keyEntries = entries) else it }
+                _state.update { if (it.record == record) it.copy(
+                    keyEntries = entries,
+                    canExport = it.entries.isNotEmpty() || entries.isNotEmpty(),
+                ) else it }
             }
         }
     }
@@ -101,7 +106,7 @@ class RecordDetailViewModel(
     fun exportName(): String? = _state.value.record?.let(RecordExporter::zipName)
 
     /** 导出/分享前的前置判断：没有归档就别给用户一个没有日志的空包。 */
-    fun canExport(): Boolean = _state.value.record?.let { RecordArchive.hasArchive(context, it) } == true
+    fun canExport(): Boolean = _state.value.canExport
 
     /**
      * 全部读盘动作放 IO：SQLite 查询 + 读归档文本（最多 256 KB）+ 解析时间线 + 目录遍历。
@@ -120,7 +125,8 @@ class RecordDetailViewModel(
                     .getOrDefault(emptyList())
                 val evidence = runCatching { RecordArchive.evidence(context, record) }
                     .getOrDefault(RecordEvidence())
-                Snapshot(record, milestones, entries, RecordArchive.keyEntries(context, record), evidence)
+                val keyEntries = RecordArchive.keyEntries(context, record)
+                Snapshot(record, milestones, entries, keyEntries, evidence, entries.isNotEmpty() || keyEntries.isNotEmpty())
             }
             if (snapshot == null) {
                 _state.value = RecordDetailState(isLoading = false)
@@ -132,6 +138,7 @@ class RecordDetailViewModel(
                         entries = snapshot.entries,
                         keyEntries = snapshot.keyEntries,
                         evidence = snapshot.evidence,
+                        canExport = snapshot.canExport,
                         isLoading = false,
                     )
                 }
@@ -145,6 +152,7 @@ class RecordDetailViewModel(
         val entries: List<RecordArchive.Entry>,
         val keyEntries: List<RecordArchive.Entry>,
         val evidence: RecordEvidence,
+        val canExport: Boolean,
     )
 
     private fun delete() {
@@ -194,7 +202,7 @@ class RecordDetailViewModel(
      * 所以这里直接拦下并说明原因。
      */
     private fun guardArchived(record: VmRecord): Boolean {
-        if (RecordArchive.hasArchive(context, record)) return true
+        if (RecordArchive.canExport(context, record)) return true
         val why = when {
             record.status == RecordStatus.RUNNING -> "这条记录还在进行中，日志要等它结束才会归档"
             // 有些记录**本来就没有客体日志**：创建虚拟机、ROM 导入 / 删除，
