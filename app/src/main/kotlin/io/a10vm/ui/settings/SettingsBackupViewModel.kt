@@ -133,8 +133,6 @@ class SettingsBackupViewModel(
             val message = withContext(Dispatchers.IO) {
                 runCatching {
                     val applied = SettingsBackup.apply(context, preview)
-                    // 写完立刻让内存流跟上，UI 不必等下次重启。
-                    preferences.reload()
                     if (applied.ignored > 0) {
                         "已还原 " + applied.applied + " 项设置（跳过 " + applied.ignored + " 项未知类型）"
                     } else {

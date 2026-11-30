@@ -18,10 +18,17 @@ import io.a10vm.ui.page.miuix.widgets.miuixSection
 import io.a10vm.ui.vm.VmActions
 import io.a10vm.ui.verse.LocalAppState
 import me.kanadex.geometryos.display.VmDisplayTexts
-import me.kanadex.geometryos.display.android.VmDisplayAction
-import me.kanadex.geometryos.display.android.rememberVmDisplayViewModel
+import me.kanadex.geometryos.shared.vmsettings.GuestSettings
+import me.kanadex.geometryos.display.android.rememberGuestSettingsHost
+import io.a10vm.ui.settings.rememberAppPreferences
+import androidx.compose.ui.Modifier
+import io.a10vm.ui.page.miuix.widgets.MiuixTipCard
+import io.a10vm.ui.page.miuix.widgets.miuixCardInset
+import me.kanadex.geometryos.display.android.GuestSettingAction
+import me.kanadex.geometryos.display.android.rememberGuestSettingViewModel
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
@@ -31,24 +38,30 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
  * 一个 [miuixSection] 里若干 [BasicComponent]，选中项在 `endActions` 打一个库的 [Icon] 勾。
  * 没有额外说明文字、没有分组副标题、没有自己拼的行。
  *
- * 两个分支共用 [me.kanadex.geometryos.display.android.VmDisplayViewModel]：
+ * 两个分支共用 [me.kanadex.geometryos.display.android.GuestSettingViewModel]：
  * 页面只 `collectAsStateWithLifecycle()` + `dispatch(...)`（docs/ui-rework/02 §3）。
  */
 @Composable
-fun MiuixVmDisplayPage(id: String, useBlur: Boolean) {
+fun MiuixVmDisplayPage(id: String?, useBlur: Boolean, settingKey: String? = GuestSettings.resolution.key) {
     val navigator = LocalNavigator.current
     val context = LocalContext.current
     val appState = LocalAppState.current
-    val viewModel = rememberVmDisplayViewModel(id)
-    val state by viewModel.state.collectAsStateWithLifecycle()
+    val setting = settingKey?.let { GuestSettings.find(it) ?: return }
+    if (id == null && setting?.canFollowGlobal == false) return
+    val viewModel = setting?.let { rememberGuestSettingViewModel(id, it) }
+    val state = viewModel?.state?.collectAsStateWithLifecycle()?.value
+    val title = setting?.title ?: GuestSettings.GLOBAL_TITLE
+    val introduction = if (setting == null) GuestSettings.GLOBAL_INTRODUCTION else setting.introduction
+    val defaults by rememberAppPreferences().guestDefaults.collectAsStateWithLifecycle()
+    val host = rememberGuestSettingsHost()
 
     // 关机收尾完成：**先**退出两级页面并回到主页虚拟机 tab，**再**按标准入口启动。
     // 顺序不能反：先启动会把启动页盖在本页之上，用户按返回回到的是一张已经没用的设置页。
     // 也不在这里接管启动过程——启动页（FullscreenActivity）必须是用户看到的那一屏
     // （docs/display-settings/02 §3）。
-    LaunchedEffect(state.restartCompleted) {
-        if (!state.restartCompleted) return@LaunchedEffect
-        viewModel.dispatch(VmDisplayAction.ConsumeRestartCompleted)
+    LaunchedEffect(state?.restartCompleted) {
+        if (state?.restartCompleted != true || id == null) return@LaunchedEffect
+        viewModel.dispatch(GuestSettingAction.ConsumeRestartCompleted)
         navigator.popUntil { key -> key is Route.Main }
         appState.requestVmTab()
         val device = appState.device(id) ?: return@LaunchedEffect
@@ -56,18 +69,35 @@ fun MiuixVmDisplayPage(id: String, useBlur: Boolean) {
     }
 
     MiuixSettingsScaffold(
-        title = VmDisplayTexts.TITLE,
+        title = title,
         enableBlur = useBlur,
         showBackButton = true,
     ) {
-        miuixSection {
+        introduction?.let { text ->
+            item { MiuixTipCard(text = text, modifier = Modifier.miuixCardInset()) }
+        }
+        if (setting == null) {
+            // 全局页按注册分类分组：同一分类下的设置共用一个小标题。
+            GuestSettings.globalByCategory.forEach { (category, entries) ->
+                miuixSection(category.title) {
+                    entries.forEach { entry ->
+                        BasicComponent(
+                            title = entry.title,
+                            summary = entry.summary(entry.globalToken(defaults[entry.key]), host),
+                            onClick = { navigator.push(Route.GuestSetting(entry.key)) },
+                        )
+                    }
+                }
+            }
+        } else if (state != null) miuixSection {
             state.options.forEach { option ->
                 BasicComponent(
                     title = option.title,
                     summary = option.summary,
-                    onClick = { viewModel.dispatch(VmDisplayAction.Select(option.mode)) },
+                    enabled = state.savingToken != option.token,
+                    onClick = { viewModel.dispatch(GuestSettingAction.Select(option.token)) },
                     endActions = {
-                        if (option.selected) {
+                        if (option.token == state.selected) {
                             Icon(
                                 imageVector = AppMiuixIcons.Ok,
                                 contentDescription = "已选择",
@@ -78,7 +108,16 @@ fun MiuixVmDisplayPage(id: String, useBlur: Boolean) {
                 )
             }
         }
+        if (state != null) setting.customInput?.let { input ->
+            miuixSection(input.label) {
+                TextField(value = state.customText, onValueChange = { viewModel.dispatch(GuestSettingAction.EditCustom(it)) }, label = input.label)
+                BasicComponent(title = "保存", enabled = state.canSaveCustom && state.savingToken == null,
+                    onClick = { viewModel.dispatch(GuestSettingAction.SaveCustom) })
+            }
+        }
     }
+
+    if (state == null) return
 
     // 「重启」：标题/正文/积极/消极按钮全部来自策略库，两个分支一字不差。
     MiuixConfirmDialog(
@@ -87,8 +126,8 @@ fun MiuixVmDisplayPage(id: String, useBlur: Boolean) {
         message = VmDisplayTexts.RESTART_MESSAGE,
         confirmText = VmDisplayTexts.RESTART_CONFIRM,
         dismissText = VmDisplayTexts.RESTART_LATER,
-        onConfirm = { viewModel.dispatch(VmDisplayAction.ConfirmRestart) },
-        onDismissRequest = { viewModel.dispatch(VmDisplayAction.CancelRestart) },
+        onConfirm = { viewModel.dispatch(GuestSettingAction.ConfirmRestart) },
+        onDismissRequest = { viewModel.dispatch(GuestSettingAction.CancelRestart) },
     )
 
     // 关机收尾的加载框：文案只说「正在进行中，请稍候...」，不冒充启动进度。
@@ -97,10 +136,10 @@ fun MiuixVmDisplayPage(id: String, useBlur: Boolean) {
     state.error?.let { message ->
         MiuixNoticeDialog(
             show = true,
-            title = VmDisplayTexts.TITLE,
+            title = title,
             message = message,
             confirmText = "好",
-            onDismissRequest = { viewModel.dispatch(VmDisplayAction.DismissError) },
+            onDismissRequest = { viewModel.dispatch(GuestSettingAction.DismissError) },
         )
     }
 }

@@ -68,6 +68,44 @@ class AppPreferences private constructor(context: Context) {
 
     private val context = context.applicationContext
     private val prefs: SharedPreferences = context.getSharedPreferences(FILE_NAME, Context.MODE_PRIVATE)
+    private val guestSettingDefinitions = me.kanadex.geometryos.shared.vmsettings.GuestSettings.global
+    private val _guestDefaults = MutableStateFlow(readGuestDefaults())
+    val guestDefaults: StateFlow<Map<String, String>> = _guestDefaults.asStateFlow()
+
+    private fun readGuestDefaults(): Map<String, String> = guestSettingDefinitions.associate { setting ->
+        setting.key to setting.globalToken(prefs.all[setting.preferenceKey] as? String)
+    }
+
+    @Synchronized
+    fun setGuestDefault(key: String, token: String): Boolean {
+        val setting = me.kanadex.geometryos.shared.vmsettings.GuestSettings.find(key) ?: return false
+        if (!setting.canFollowGlobal || !setting.isConcrete(token)) return false
+        val previous = guestDefaults.value[setting.key]
+        val saved = prefs.edit().putString(setting.preferenceKey, token).commit()
+        if (saved) _guestDefaults.value = readGuestDefaults()
+        recordGuestDefault(key, previous, token, "selection", saved)
+        return saved
+    }
+
+    internal fun recordGuestDefault(key: String, previous: String?, token: String, source: String, saved: Boolean) {
+        val setting = me.kanadex.geometryos.shared.vmsettings.GuestSettings.find(key) ?: return
+        me.kanadex.geometryos.audit.android.AuditBootstrap.emit(context, "global_vm_default_changed", mapOf(
+            "key" to key, "previous" to previous.orEmpty(), "value" to token, "source" to source, "ok" to saved,
+        ))
+        io.a10vm.records.RecordCollector.recordMeta(
+            context = context,
+            vmId = "app-settings",
+            vmName = "全局默认设置",
+            romId = "",
+            romName = null,
+            apiLevel = 0,
+            kind = io.a10vm.records.RecordKind.GLOBAL_VM_DEFAULT,
+            status = if (saved) io.a10vm.records.RecordStatus.SUCCESS else io.a10vm.records.RecordStatus.FAILED,
+            detail = if (saved) "已保存${setting.title}" else "${setting.title}保存失败",
+            operationEvents = listOf("应用设置写入 key=$key source=$source previous=$previous value=$token ok=$saved"),
+        )
+    }
+
     private val _logBufferCapacity = MutableStateFlow(readLogBufferCapacity())
     val logBufferCapacity = _logBufferCapacity.asStateFlow()
 
@@ -126,6 +164,7 @@ class AppPreferences private constructor(context: Context) {
 
     /** 备份还原之后重新读一遍，让 UI 立刻跟着变。 */
     fun reload() {
+        _guestDefaults.value = readGuestDefaults()
         _logBufferCapacity.value = readLogBufferCapacity()
         _vmListOrder.value = readVmListOrder()
         _theme.value = readTheme()

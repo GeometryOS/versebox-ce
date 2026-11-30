@@ -86,7 +86,7 @@ class NativeGraphicsSession(
         private set
     @Volatile private var framework: FrameworkSession? = null
     private var startedAt = 0L
-    private var displayInteractive: Boolean? = null
+    private val displayPower = me.kanadex.geometryos.shared.vmsettings.GuestDisplayPowerPolicy()
     val alive get() = window != null && framework?.isAlive == true
     val uptimeSeconds get() = if (alive) (SystemClock.elapsedRealtime() - startedAt) / 1000 else 0L
 
@@ -245,14 +245,11 @@ class NativeGraphicsSession(
         }, "guest-input-retry").apply { isDaemon = true }.start()
     }
 
-    fun updateDisplayPower() {
+    fun updateDisplayPower(allowBackgroundScreenOff: Boolean) {
         ensureInput()
         val renderer = window ?: return
         val services = framework ?: return
-        val interactive = renderer.metrics()[9] != 0L
-        if (interactive == displayInteractive) return
-        displayInteractive = interactive
-        services.setDisplayInteractive(interactive)
+        displayPower.update(renderer.metrics()[9] != 0L, allowBackgroundScreenOff, services::setDisplayInteractive)
     }
 
     private fun await(stage: String, timeoutMillis: Long, ready: () -> Boolean) {
@@ -290,7 +287,6 @@ class NativeGraphicsSession(
         val services = framework
         window = null
         framework = null
-        displayInteractive = null
         try {
             renderer?.requestExit()
             services?.close()

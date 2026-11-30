@@ -47,16 +47,15 @@ object DisplaySettings {
         return HostDisplay.FALLBACK
     }
 
-    /** 库里存的模式（空串 = 真机分辨率竖屏，见 [VmDisplayMode.parse]）。 */
-    fun modeOf(device: VmDevice): VmDisplayMode = VmDisplayMode.parse(device.displayMode)
-
-    /** 管理页那一行的小标题：`1080 X 2340 DPI 480`。 */
-    fun summaryOf(context: Context, device: VmDevice): String =
-        modeOf(device).resolve(hostDisplay(context)).summary
+    internal fun effectiveMode(device: VmDevice, defaults: Map<String, String>): VmDisplayMode {
+        val resolution = me.kanadex.geometryos.shared.vmsettings.GuestSettings.resolution
+        return VmDisplayMode.parse(resolution.resolve(device.displayMode, defaults))
+    }
 
     /** 这台虚拟机**本次运行**要用的几何。渲染器与客体属性都从这里取值。 */
     fun geometryOf(context: Context, device: VmDevice): DisplayGeometry {
-        val geometry = modeOf(device).resolve(hostDisplay(context))
+        val defaults = io.a10vm.ui.settings.AppPreferences.get(context).guestDefaults.value
+        val geometry = effectiveMode(device, defaults).resolve(hostDisplay(context))
         // 库被手改/历史垃圾值时 resolve 仍可能给出非法值：渲染器那边还有一道 sanitize，
         // 这里先回默认值，保证 `NativeWindow` 拿到的一定是合法几何。
         return if (geometry.isValid) geometry else DisplayGeometry.DEFAULT

@@ -743,7 +743,15 @@ class VmService : Service() {
                 // 降频或按字段过滤会让启动页的进度忽快忽慢（2026-11-15 维护者点名）。
                 inst.powerBusy = true
                 inst.worker.execute {
-                    try { session.updateDisplayPower() }
+                    try {
+                        if (inst.session === session && inst.state == "RUNNING" && !inst.busy.get()) {
+                            val defaults = io.a10vm.ui.settings.AppPreferences.get(this).guestDefaults.value
+                            val settings = me.kanadex.geometryos.shared.vmsettings.GuestSettings
+                            session.updateDisplayPower(settings.shouldScreenOff(
+                                settings.selection(inst.device, settings.backgroundScreenOff), defaults,
+                            ))
+                        }
+                    }
                     catch (failure: Exception) { Log.w(TAG, "Display power: ${failure.message}") }
                     finally { inst.powerBusy = false }
                 }

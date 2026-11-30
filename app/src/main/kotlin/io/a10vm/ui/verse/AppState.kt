@@ -37,6 +37,11 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.a10vm.ui.settings.AppPreferences
+import me.kanadex.geometryos.shared.vmsettings.GuestSetting
+import me.kanadex.geometryos.shared.vmsettings.GuestSettings
+import me.kanadex.geometryos.display.android.DisplaySettings
+import me.kanadex.geometryos.display.VmDisplayMode
 
 /** 一台虚拟机的运行态。UI 只读这个结构，不再自己拆 Bundle。 */
 sealed interface LogCollectionState {
@@ -602,37 +607,19 @@ class AppState(private val context: Context) {
         return result
     }
 
-    /**
-     * 写一台虚拟机的显示模式（分辨率 / DPI）。
-     *
-     * 这是显示设置的**唯一写入点**：两个 UI 分支、以及以后加的任何入口都只走它。
-     * 1. 写库经 [VmRegistry.setDisplayMode]（同一个 SQLiteOpenHelper，事务内读回自证）；
-     * 2. 写审计事件 vm_display_changed（docs/display-settings/06 §1）；
-     * 3. 写一条记录（[RecordKind.DISPLAY]），记录中心里能查到改了什么；
-     * 4. 成功后 [refresh]，卡片的摘要与解析结果立刻跟着变。
-     *
-     * 调用方必须在 IO 线程上（VmDisplayViewModel 用 withContext(Dispatchers.IO)）。
-     *
-     * @return 写库并读回自证成功才 true；失败时**不**写记录、不刷新，页面必须提示失败。
-     */
-    fun setDisplayMode(id: String, mode: me.kanadex.geometryos.display.VmDisplayMode): Boolean {
+    internal fun setGuestSetting(id: String, setting: GuestSetting, token: String): Boolean {
         val device = device(id) ?: registry.find(id) ?: return false
-        val saved = registry.setDisplayMode(id, mode.token)
-        val host = me.kanadex.geometryos.display.android.DisplaySettings.hostDisplay(context)
-        val geometry = mode.resolve(host)
-        AuditBootstrap.emit(
-            context,
-            "vm_display_changed",
-            mapOf(
-                "vm" to id,
-                "mode" to mode.token,
-                "width" to geometry.width,
-                "height" to geometry.height,
-                "dpi" to geometry.densityDpi,
-                "ok" to saved,
-            ),
-        )
-        if (!saved) return false
+        val effective = setting.resolve(token, AppPreferences.get(context).guestDefaults.value)
+        val host = DisplaySettings.hostDisplay(context)
+        val resolution = setting === GuestSettings.resolution
+        val saved = registry.setGuestSetting(id, setting, token)
+        val fields = mutableMapOf<String, Any>("vm" to id, "key" to setting.key, "mode" to token,
+            "effective" to effective, "ok" to saved)
+        if (resolution) {
+            val geometry = VmDisplayMode.parse(effective).resolve(host)
+            fields.putAll(mapOf("width" to geometry.width, "height" to geometry.height, "dpi" to geometry.densityDpi))
+        }
+        AuditBootstrap.emit(context, if (resolution) "vm_display_changed" else "vm_setting_changed", fields)
         val rom = romOf(device)
         RecordCollector.recordMeta(
             context = context,
@@ -641,13 +628,18 @@ class AppState(private val context: Context) {
             romId = device.romId,
             romName = rom?.name,
             apiLevel = rom?.apiLevel ?: 0,
-            kind = RecordKind.DISPLAY,
-            status = RecordStatus.SUCCESS,
-            detail = "分辨率：" + mode.title(host) + "，" + geometry.summary,
-            operationEvents = listOf("读取宿主屏幕参数完成", "vm_registry显示模式写入与读回结果 ok=" + saved),
+            kind = if (resolution) RecordKind.DISPLAY else RecordKind.VM_SETTING,
+            status = if (saved) RecordStatus.SUCCESS else RecordStatus.FAILED,
+            detail = if (saved) "${setting.title}：${setting.summary(effective, host)}" else "设置保存失败",
+            operationEvents = listOf("vm_registry 设置写入与读回 key=${setting.key} selection=$token ok=$saved"),
         )
-        refresh()
-        return true
+        if (saved) {
+            // 只镜像这次事务已读回自证的字段：整表重读会让每个设置页的列表重建一次（会闪）。
+            val updated = if (resolution) device.copy(displayMode = token)
+            else device.copy(guestSettings = device.guestSettings + (setting.key to token))
+            _devices.value = GuestSettings.patchDevice(_devices.value, updated)
+        }
+        return saved
     }
 
     /** 请求主壳切到「虚拟机」tab（分辨率改完自动重启时用）。 */

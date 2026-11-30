@@ -78,7 +78,8 @@ import io.a10vm.ui.theme.verseBoxMaterial3BlurEffect
 import io.a10vm.ui.vm.CreateVmAction
 import io.a10vm.ui.vm.rememberCreateVmViewModel
 import me.kanadex.geometryos.display.VmDisplayTexts
-import me.kanadex.geometryos.display.android.DisplaySettings
+import me.kanadex.geometryos.display.android.guestSettingSummary
+import me.kanadex.geometryos.shared.vmsettings.GuestSettings
 import me.kanadex.geometryos.rom.RomKeys
 import me.kanadex.geometryos.rom.RomTexts
 import me.kanadex.geometryos.shared.VmErrorTextPolicy
@@ -280,9 +281,9 @@ fun VmManagePage(id: String, useBlur: Boolean) {
         ?.let { me.kanadex.geometryos.shared.TimestampText.dateTime(it) } ?: "尚未成功启动"
     val primaryLabel = VmActions.launchLabel(runtime) + "虚拟机"
     // 分辨率这一行的小标题由策略库算（模式 + 宿主真实几何），页面不拼字符串。
-    val displaySummary = remember(device?.id, device?.displayMode) {
-        device?.let { DisplaySettings.summaryOf(context, it) }.orEmpty()
-    }
+    val displaySummary = guestSettingSummary(device, GuestSettings.resolution)
+    val screenOff = GuestSettings.backgroundScreenOff
+    val screenOffSummary = guestSettingSummary(device, screenOff)
 
     Scaffold(
         modifier = Modifier
@@ -422,13 +423,21 @@ fun VmManagePage(id: String, useBlur: Boolean) {
 
             // 4. 「显示」分组：位于启动主按钮与「运行」之间（docs/display-settings/02 §2）。
             item {
-                SegmentedColumn(title = VmDisplayTexts.GROUP) {
+                SegmentedColumn(title = GuestSettings.resolution.category.title) {
                     item {
                         NavigationItemWidget(
                             icon = AppIcons.Display,
                             title = VmDisplayTexts.TITLE,
                             description = displaySummary,
                             onClick = { navigator.push(Route.VmDisplay(id)) },
+                        )
+                    }
+                    item {
+                        NavigationItemWidget(
+                            icon = AppIcons.ScreenOff,
+                            title = screenOff.title,
+                            description = screenOffSummary,
+                            onClick = { navigator.push(Route.GuestSetting(screenOff.key, id)) },
                         )
                     }
                 }

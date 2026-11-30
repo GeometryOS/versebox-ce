@@ -24,7 +24,12 @@ data class BackupManifest(
     }
 }
 
-data class BackupVmSettings(val name: String, val displayMode: String, val rom: BackupRomSelection) {
+data class BackupVmSettings(
+    val name: String,
+    val displayMode: String,
+    val rom: BackupRomSelection,
+    val guestSettingsJson: String = "{}",
+) {
     init { require(name.isNotBlank()) }
 }
 
@@ -81,6 +86,7 @@ internal object BackupManifestYaml {
         appendLine("\n# Virtual machine settings")
         field("name", value.settings.name)
         field("displayMode", value.settings.displayMode)
+        if (value.settings.guestSettingsJson != "{}") field("guestSettings", value.settings.guestSettingsJson)
         appendLine("\n# Selected ROM and optional original package")
         with(value.settings.rom) {
             field("romId", id)
@@ -143,6 +149,7 @@ internal object BackupManifestYaml {
                 take("name"), take("displayMode"),
                 BackupRomSelection(take("romId"), take("romVersion"), take("romPayloadSha256"),
                     take("romSource"), take("romName")),
+                guestSettingsJson = fields.remove("guestSettings") ?: "{}",
             ),
             client = BackupClient(take("clientApplicationId"), take("clientVersionName"), number("clientVersionCode")),
             inventory = BackupBlob(number("inventoryBytes"), take("inventorySha256")),

@@ -3,6 +3,7 @@
 package io.a10vm.ui.page.miuix.settings.preferred
 
 import android.content.Context
+import me.kanadex.geometryos.shared.vmsettings.GuestSettings
 import android.content.Intent
 import android.os.PowerManager
 import android.provider.Settings
@@ -91,6 +92,13 @@ fun MiuixPreferredPage(
         enableBlur = enableBlur,
         outerPadding = outerPadding,
     ) {
+        miuixSection("通用") {
+            BasicComponent(
+                title = GuestSettings.GLOBAL_TITLE,
+                summary = GuestSettings.GLOBAL_ENTRY_SUMMARY,
+                onClick = { navigator.push(Route.GuestDefaults) },
+            )
+        }
         miuixSection("外观") {
             BasicComponent(
                 title = "主题设置",

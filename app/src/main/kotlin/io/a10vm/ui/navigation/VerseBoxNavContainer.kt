@@ -232,6 +232,18 @@ fun VerseBoxNavContainer(uiState: ThemeState, mainContent: @Composable () -> Uni
                 }
             }
             // 分辨率设置页：列表型单选页，保留侧滑返回（docs/display-settings/02 §2）。
+            entry<Route.GuestDefaults>(swipeDismiss = swipeBackDirection) {
+                VerseBoxNavEntry(interceptPredictiveBack, onBack) {
+                    if (uiState.useMiuix) io.a10vm.ui.page.miuix.vm.MiuixVmDisplayPage(null, useBlur, null)
+                    else io.a10vm.ui.page.main.vm.VmDisplayPage(null, useBlur, null)
+                }
+            }
+            entry<Route.GuestSetting>(swipeDismiss = swipeBackDirection) { key ->
+                VerseBoxNavEntry(interceptPredictiveBack, onBack) {
+                    if (uiState.useMiuix) io.a10vm.ui.page.miuix.vm.MiuixVmDisplayPage(key.vmId, useBlur, key.key)
+                    else io.a10vm.ui.page.main.vm.VmDisplayPage(key.vmId, useBlur, key.key)
+                }
+            }
             entry<Route.VmDisplay>(swipeDismiss = swipeBackDirection) { key ->
                 VerseBoxNavEntry(interceptPredictiveBack, onBack) {
                     if (uiState.useMiuix) {

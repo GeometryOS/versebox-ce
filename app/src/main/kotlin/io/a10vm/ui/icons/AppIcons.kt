@@ -3,6 +3,7 @@
 package io.a10vm.ui.icons
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material.icons.automirrored.outlined.PlaylistAddCheck
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.twotone.ArrowUpward
 import androidx.compose.material.icons.twotone.AutoAwesome
 import androidx.compose.material.icons.twotone.AutoFixHigh
 import androidx.compose.material.icons.twotone.Badge
+import androidx.compose.material.icons.twotone.Bedtime
 import androidx.compose.material.icons.twotone.BatterySaver
 import androidx.compose.material.icons.twotone.BlurOn
 import androidx.compose.material.icons.twotone.Bolt
@@ -196,6 +198,14 @@ object AppIcons {
     val PredictiveBackDirection = Icons.TwoTone.SwapHoriz
     // 虚拟机「显示 → 分辨率」：MD3 的 SmartDisplay 就是屏幕/显示语义（AutoDialog 用同一字形）。
     val Display = Icons.TwoTone.SmartDisplay
+    // 虚拟机「显示 → 后台熄屏虚拟机」：月亮表示熄屏/休眠，与分辨率的屏幕图标区分。
+    val ScreenOff = Icons.TwoTone.Bedtime
+
+    /** 设置行图标按注册键取，未单独指定的一律用显示图标。 */
+    fun guestSetting(key: String): ImageVector = when (key) {
+        me.kanadex.geometryos.shared.vmsettings.GuestSettings.backgroundScreenOff.key -> ScreenOff
+        else -> Display
+    }
     // ROM 行内动作：**同一个动作全应用一颗图标**，两个 UI 分支也不许换字形。
     /** 「从原包重新解包」（内置与本地导入共用）。 */
     val Repack = Icons.TwoTone.Refresh

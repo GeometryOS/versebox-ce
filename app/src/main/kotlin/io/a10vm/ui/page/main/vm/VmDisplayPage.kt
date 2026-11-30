@@ -14,6 +14,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -39,8 +40,13 @@ import io.a10vm.ui.theme.verseBoxMaterial3BlurEffect
 import io.a10vm.ui.vm.VmActions
 import io.a10vm.ui.verse.LocalAppState
 import me.kanadex.geometryos.display.VmDisplayTexts
-import me.kanadex.geometryos.display.android.VmDisplayAction
-import me.kanadex.geometryos.display.android.rememberVmDisplayViewModel
+import me.kanadex.geometryos.shared.vmsettings.GuestSettings
+import me.kanadex.geometryos.display.android.rememberGuestSettingsHost
+import io.a10vm.ui.settings.rememberAppPreferences
+import io.a10vm.ui.page.main.widget.card.InfoTipCard
+import io.a10vm.ui.page.main.widget.setting.NavigationItemWidget
+import me.kanadex.geometryos.display.android.GuestSettingAction
+import me.kanadex.geometryos.display.android.rememberGuestSettingViewModel
 
 /**
  * 分辨率（Material 3 Expressive 分支）。
@@ -52,20 +58,26 @@ import me.kanadex.geometryos.display.android.rememberVmDisplayViewModel
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun VmDisplayPage(id: String, useBlur: Boolean) {
+fun VmDisplayPage(id: String?, useBlur: Boolean, settingKey: String? = GuestSettings.resolution.key) {
     val navigator = LocalNavigator.current
     val context = LocalContext.current
     val appState = LocalAppState.current
-    val viewModel = rememberVmDisplayViewModel(id)
-    val state by viewModel.state.collectAsStateWithLifecycle()
+    val setting = settingKey?.let { GuestSettings.find(it) ?: return }
+    if (id == null && setting?.canFollowGlobal == false) return
+    val viewModel = setting?.let { rememberGuestSettingViewModel(id, it) }
+    val state = viewModel?.state?.collectAsStateWithLifecycle()?.value
+    val title = setting?.title ?: GuestSettings.GLOBAL_TITLE
+    val introduction = if (setting == null) GuestSettings.GLOBAL_INTRODUCTION else setting.introduction
+    val defaults by rememberAppPreferences().guestDefaults.collectAsStateWithLifecycle()
+    val host = rememberGuestSettingsHost()
     val topAppBarState = rememberTopAppBarState()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(topAppBarState)
     val backdrop = rememberMaterial3BlurBackdrop(useBlur)
 
     // 时序与 Miuix 分支逐项相同：先退出两级页面 + 回到虚拟机 tab，再按标准入口启动。
-    LaunchedEffect(state.restartCompleted) {
-        if (!state.restartCompleted) return@LaunchedEffect
-        viewModel.dispatch(VmDisplayAction.ConsumeRestartCompleted)
+    LaunchedEffect(state?.restartCompleted) {
+        if (state?.restartCompleted != true || id == null) return@LaunchedEffect
+        viewModel.dispatch(GuestSettingAction.ConsumeRestartCompleted)
         navigator.popUntil { key -> key is Route.Main }
         appState.requestVmTab()
         val device = appState.device(id) ?: return@LaunchedEffect
@@ -81,7 +93,7 @@ fun VmDisplayPage(id: String, useBlur: Boolean) {
             LargeFlexibleTopAppBar(
                 modifier = Modifier.verseBoxMaterial3BlurEffect(backdrop),
                 windowInsets = TopAppBarDefaults.windowInsets.add(WindowInsets(left = 12.dp)),
-                title = { Text(VmDisplayTexts.TITLE) },
+                title = { Text(title) },
                 scrollBehavior = scrollBehavior,
                 navigationIcon = {
                     IconButton(onClick = { navigator.pop() }) {
@@ -103,16 +115,51 @@ fun VmDisplayPage(id: String, useBlur: Boolean) {
                 bottom = paddingValues.calculateBottomPadding() + 24.dp,
             ),
         ) {
-            item {
-                SegmentedColumn(title = VmDisplayTexts.TITLE) {
+            introduction?.let { text -> item { InfoTipCard(text = text) } }
+            if (setting == null) {
+                // 全局页按注册分类分组：同一分类下的设置共用一个小标题。
+                GuestSettings.globalByCategory.forEach { (category, entries) ->
+                    item(key = category.key) {
+                        SegmentedColumn(title = category.title) {
+                            entries.forEach { entry ->
+                                item(key = entry.key) {
+                                    NavigationItemWidget(
+                                        icon = AppIcons.guestSetting(entry.key),
+                                        title = entry.title,
+                                        description = entry.summary(entry.globalToken(defaults[entry.key]), host),
+                                        onClick = { navigator.push(Route.GuestSetting(entry.key)) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (state != null) item {
+                SegmentedColumn {
                     state.options.forEach { option ->
-                        item(key = option.mode.token) {
+                        item(key = option.token) {
                             RadioButtonWidget(
                                 title = option.title,
                                 description = option.summary,
-                                selected = option.selected,
-                                onClick = { viewModel.dispatch(VmDisplayAction.Select(option.mode)) },
+                                selected = option.token == state.selected,
+                                enabled = state.savingToken != option.token,
+                                onClick = { viewModel.dispatch(GuestSettingAction.Select(option.token)) },
                             )
+                        }
+                    }
+                }
+            }
+            if (state != null) setting.customInput?.let { input ->
+                item {
+                    SegmentedColumn(title = input.label) {
+                        item {
+                            OutlinedTextField(value = state.customText,
+                                onValueChange = { viewModel.dispatch(GuestSettingAction.EditCustom(it)) },
+                                label = { Text(input.label) }, singleLine = true)
+                        }
+                        item {
+                            TextButton(enabled = state.canSaveCustom && state.savingToken == null,
+                                onClick = { viewModel.dispatch(GuestSettingAction.SaveCustom) }) { Text("保存") }
                         }
                     }
                 }
@@ -120,18 +167,19 @@ fun VmDisplayPage(id: String, useBlur: Boolean) {
         }
     }
 
+    if (state == null) return
     if (state.restartPrompt) {
         AlertDialog(
-            onDismissRequest = { viewModel.dispatch(VmDisplayAction.CancelRestart) },
+            onDismissRequest = { viewModel.dispatch(GuestSettingAction.CancelRestart) },
             title = { Text(VmDisplayTexts.RESTART_TITLE) },
             text = { Text(VmDisplayTexts.RESTART_MESSAGE) },
             confirmButton = {
-                TextButton(onClick = { viewModel.dispatch(VmDisplayAction.ConfirmRestart) }) {
+                TextButton(onClick = { viewModel.dispatch(GuestSettingAction.ConfirmRestart) }) {
                     Text(VmDisplayTexts.RESTART_CONFIRM)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { viewModel.dispatch(VmDisplayAction.CancelRestart) }) {
+                TextButton(onClick = { viewModel.dispatch(GuestSettingAction.CancelRestart) }) {
                     Text(VmDisplayTexts.RESTART_LATER)
                 }
             },
@@ -142,11 +190,11 @@ fun VmDisplayPage(id: String, useBlur: Boolean) {
 
     state.error?.let { message ->
         AlertDialog(
-            onDismissRequest = { viewModel.dispatch(VmDisplayAction.DismissError) },
-            title = { Text(VmDisplayTexts.TITLE) },
+            onDismissRequest = { viewModel.dispatch(GuestSettingAction.DismissError) },
+            title = { Text(title) },
             text = { Text(message) },
             confirmButton = {
-                TextButton(onClick = { viewModel.dispatch(VmDisplayAction.DismissError) }) { Text("好") }
+                TextButton(onClick = { viewModel.dispatch(GuestSettingAction.DismissError) }) { Text("好") }
             },
         )
     }

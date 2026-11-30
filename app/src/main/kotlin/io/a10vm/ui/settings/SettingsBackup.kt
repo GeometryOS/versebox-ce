@@ -7,6 +7,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import org.json.JSONObject
+import me.kanadex.geometryos.shared.vmsettings.GuestSettings
 
 /**
  * 设置的导出内容与还原校验（**纯逻辑**，不碰文件、不碰 Compose）。
@@ -53,7 +54,11 @@ object SettingsBackup {
     fun exportPayload(context: Context, versionName: String, versionCode: Long): String {
         val prefs = context.getSharedPreferences(AppPreferences.FILE_NAME, Context.MODE_PRIVATE)
         val values = JSONObject()
-        for ((key, value) in prefs.all) {
+        val snapshot = prefs.all.toMutableMap()
+        for (setting in GuestSettings.global) {
+            snapshot[setting.preferenceKey] = setting.globalToken(snapshot[setting.preferenceKey] as? String)
+        }
+        for ((key, value) in snapshot) {
             val entry = when (value) {
                 is String -> JSONObject().put("t", "s").put("v", value)
                 is Boolean -> JSONObject().put("t", "b").put("v", value)
@@ -94,6 +99,9 @@ object SettingsBackup {
                 "f" -> item.optDouble("v").toString()
                 else -> ""
             }
+            GuestSettings.findPreference(key)?.let { setting ->
+                if (type != "s" || !setting.isConcrete(value)) throw Invalid("备份中的${setting.title}无效")
+            }
             entries += Entry(key = key, type = type, value = value)
         }
         if (entries.isEmpty()) throw Invalid("备份里没有可还原的设置项")
@@ -108,11 +116,20 @@ object SettingsBackup {
     /** 一次写入全部条目。只认这五种类型，别的计入 ignored。 */
     fun apply(context: Context, preview: Preview): Applied {
         val prefs = context.getSharedPreferences(AppPreferences.FILE_NAME, Context.MODE_PRIVATE)
+        val preferences = AppPreferences.get(context)
+        val before = preferences.guestDefaults.value
         val editor = prefs.edit()
         var applied = 0
         var ignored = 0
         if (preview.entries.none { it.key == AppPreferences.K_LOG_BUFFER }) editor.remove(AppPreferences.K_LOG_BUFFER)
         for (entry in preview.entries) {
+            if (entry.key.startsWith(GuestSettings.PREFERENCE_PREFIX)) {
+                val setting = GuestSettings.findPreference(entry.key)
+                if (setting == null || entry.type != "s" || !setting.isConcrete(entry.value)) {
+                    ignored++
+                    continue
+                }
+            }
             if (entry.key == AppPreferences.K_LOG_BUFFER) {
                 val capacity = me.kanadex.geometryos.audit.LogBufferCapacity.decode(entry.value.takeIf { entry.type == "s" })
                 editor.putString(entry.key, capacity.label)
@@ -132,7 +149,16 @@ object SettingsBackup {
             }
             applied++
         }
-        editor.apply()
+        val saved = editor.commit()
+        if (saved) preferences.reload()
+        for (entry in preview.entries) {
+            val setting = GuestSettings.findPreference(entry.key) ?: continue
+            val previous = before[setting.key]
+            if (entry.type == "s" && setting.isConcrete(entry.value) && previous != entry.value) {
+                preferences.recordGuestDefault(setting.key, previous, entry.value, "restore", saved)
+            }
+        }
+        check(saved) { "设置还原写入失败" }
         return Applied(applied = applied, ignored = ignored)
     }
 

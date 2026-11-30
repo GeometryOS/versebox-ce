@@ -3,6 +3,7 @@
 package io.a10vm.ui.page.main.settings.preferred
 
 import android.content.Context
+import me.kanadex.geometryos.shared.vmsettings.GuestSettings
 import android.content.Intent
 import android.os.PowerManager
 import android.provider.Settings
@@ -134,6 +135,18 @@ fun PreferredPage(
                 bottom = outerPadding.calculateBottomPadding() + 12.dp,
             ),
         ) {
+            item {
+                SegmentedColumn(title = "通用") {
+                    item {
+                        NavigationItemWidget(
+                            icon = AppIcons.Display,
+                            title = GuestSettings.GLOBAL_TITLE,
+                            description = GuestSettings.GLOBAL_ENTRY_SUMMARY,
+                            onClick = { navigator.push(Route.GuestDefaults) },
+                        )
+                    }
+                }
+            }
             item {
                 SegmentedColumn(title = "外观") {
                     item {

@@ -19,7 +19,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import me.kanadex.geometryos.backup.BackupVmSettings
 import me.kanadex.geometryos.shared.VmInstanceNamePolicy
+import me.kanadex.geometryos.shared.vmsettings.GuestSetting
+import me.kanadex.geometryos.shared.vmsettings.GuestSettings
 import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * 虚拟机注册表的 SQLite 实现。
@@ -50,7 +53,7 @@ class VmRegistry private constructor(context: Context) {
          * **只许 ALTER TABLE 加列，禁止 DROP / 重建**：虚拟机的数据目录不可再生
          * （`docs/display-settings/05-数据库与统一连接.md` §2）。
          */
-        private const val DB_VERSION = 4
+        private const val DB_VERSION = 5
         private const val TABLE = "vm_instance"
         private const val META = "schema_meta"
         private const val PREF_MIGRATED = "migrated_from_prefs"
@@ -111,7 +114,8 @@ class VmRegistry private constructor(context: Context) {
                     updated_at  INTEGER NOT NULL,
                     boot_at     INTEGER NOT NULL DEFAULT 0,
                     session_started_at INTEGER NOT NULL DEFAULT 0,
-                    session_ended_at   INTEGER NOT NULL DEFAULT 0
+                    session_ended_at   INTEGER NOT NULL DEFAULT 0,
+                    guest_settings TEXT NOT NULL DEFAULT '{}'
                 )
                 """.trimIndent()
             )
@@ -131,6 +135,9 @@ class VmRegistry private constructor(context: Context) {
                 db.execSQL("ALTER TABLE $TABLE ADD COLUMN boot_at INTEGER NOT NULL DEFAULT 0")
                 db.execSQL("ALTER TABLE $TABLE ADD COLUMN session_started_at INTEGER NOT NULL DEFAULT 0")
                 db.execSQL("ALTER TABLE $TABLE ADD COLUMN session_ended_at INTEGER NOT NULL DEFAULT 0")
+            }
+            if (oldVersion < 5) {
+                db.execSQL("ALTER TABLE $TABLE ADD COLUMN guest_settings TEXT NOT NULL DEFAULT '{}'")
             }
             if (oldVersion < 3) {
                 // v3：ROM 的内容指纹与来源。默认空串 = 老实例「只记了 rom_id」，
@@ -194,6 +201,11 @@ class VmRegistry private constructor(context: Context) {
             "虚拟机名称无效"
         }
         val device = allocateDevice(items, name.value, romId, romPayload, romSource)
+            .copy(
+                displayMode = GuestSettings.initialSelection(GuestSettings.resolution),
+                guestSettings = GuestSettings.all.filterNot { it === GuestSettings.resolution }
+                    .associate { it.key to GuestSettings.initialSelection(it) },
+            )
         ensureDirectories(device)
         insert(device, name.key)
         name.event?.let(onNameCorrected)
@@ -214,7 +226,10 @@ class VmRegistry private constructor(context: Context) {
         ) { "虚拟机名称无效" }
         val rom = settings.rom
         val device = allocateDevice(items, name, rom.key, rom.payloadSha256, rom.source)
-            .copy(displayMode = settings.displayMode)
+            .copy(
+                displayMode = settings.displayMode,
+                guestSettings = GuestSettings.decodeInstanceSettings(settings.guestSettingsJson),
+            )
         val target = File(files, device.root).toPath()
         val source = stagingRoot.toPath()
         for (directory in listOf(source, source.resolve("vm"), source.resolve("native-window"))) {
@@ -414,6 +429,31 @@ class VmRegistry private constructor(context: Context) {
         }
     }
 
+    internal fun setGuestSetting(id: String, setting: GuestSetting, token: String): Boolean = writeLock.withLock {
+        if (!setting.isSelection(token)) return@withLock false
+        if (setting === GuestSettings.resolution) return@withLock setDisplayMode(id, token)
+        val device = find(id) ?: return@withLock false
+        val settings = JSONObject(device.guestSettings + (setting.key to token)).toString()
+        val database = db()
+        try {
+            database.transaction {
+                val values = ContentValues().apply {
+                    put("guest_settings", settings)
+                    put("updated_at", System.currentTimeMillis())
+                }
+                check(database.update(TABLE, values, "id=?", arrayOf(id)) == 1)
+                database.query(TABLE, arrayOf("guest_settings"), "id=?", arrayOf(id), null, null, null).use { cursor ->
+                    check(cursor.moveToFirst() && cursor.getString(0) == settings)
+                }
+            }
+            bumpRevision()
+            true
+        } catch (failure: Exception) {
+            Log.e(TAG, "客体设置写入失败 id=$id key=${setting.key}", failure)
+            false
+        }
+    }
+
     /**
      * 写这台虚拟机使用的 ROM：**三列一起写**（`rom_id` + 内容指纹 + 来源）。
      *
@@ -536,6 +576,7 @@ class VmRegistry private constructor(context: Context) {
         bootAt = getColumnIndex("boot_at").let { index -> if (index < 0) 0L else getLong(index) },
         sessionStartedAt = getColumnIndex("session_started_at").let { index -> if (index < 0) 0L else getLong(index) },
         sessionEndedAt = getColumnIndex("session_ended_at").let { index -> if (index < 0) 0L else getLong(index) },
+        guestSettings = GuestSettings.decodeInstanceSettings(getString(getColumnIndexOrThrow("guest_settings"))),
     )
 
     private fun insert(device: VmDevice, nameKey: String? = null) {
@@ -551,6 +592,7 @@ class VmRegistry private constructor(context: Context) {
             put("window_dir", device.windowDir)
             put("legacy", if (device.legacy) 1 else 0)
             put("display_mode", device.displayMode)
+            put("guest_settings", GuestSettings.encodeInstanceSettings(device.guestSettings))
             put("rom_payload", device.romPayload)
             put("rom_source", device.romSource)
             put("created_at", device.createdAt)

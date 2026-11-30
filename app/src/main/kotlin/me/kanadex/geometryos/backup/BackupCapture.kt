@@ -122,7 +122,10 @@ internal class BackupCapture(context: Context) {
                 val staged = work.resolve("backup.zip")
                 val root = VmRegistry.get(app).rootOf(device)
                 val manifest = BackupArchive.write(staged, root,
-                    BackupVmSettings(device.name, device.displayMode, selection), client, rom, progress, checkActive,
+                    BackupVmSettings(
+                        device.name, device.displayMode, selection,
+                        me.kanadex.geometryos.shared.vmsettings.GuestSettings.encodeInstanceSettings(device.guestSettings),
+                    ), client, rom, progress, checkActive,
                     derivedLinks(repository, row, rom, root),
                     onOmitted = { omitted ->
                         events += "省略运行期端点 " + omitted.runtimeEntries + " 个，派生链接 " + omitted.derivedLinks +

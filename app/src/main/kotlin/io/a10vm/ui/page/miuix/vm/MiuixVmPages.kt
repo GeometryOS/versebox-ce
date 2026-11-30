@@ -63,7 +63,8 @@ import io.a10vm.ui.vm.CreateVmAction
 import me.kanadex.geometryos.shared.VmErrorTextPolicy
 import io.a10vm.ui.vm.VmActions
 import me.kanadex.geometryos.display.VmDisplayTexts
-import me.kanadex.geometryos.display.android.DisplaySettings
+import me.kanadex.geometryos.display.android.guestSettingSummary
+import me.kanadex.geometryos.shared.vmsettings.GuestSettings
 import io.a10vm.ui.vm.rememberCreateVmViewModel
 import io.a10vm.ui.vm.startAndOpen
 import io.a10vm.ui.verse.LocalAppState
@@ -237,9 +238,9 @@ fun MiuixVmManagePage(id: String, useBlur: Boolean) {
     val primaryLabel = VmActions.launchLabel(runtime) + "虚拟机"
     // 分辨率这一行的小标题：由策略库按「这台虚拟机的模式 + 宿主真实几何」算出来，
     // 页面不拼字符串、不读 DisplayMetrics（docs/display-settings/02 §2）。
-    val displaySummary = remember(device?.id, device?.displayMode) {
-        device?.let { DisplaySettings.summaryOf(context, it) }.orEmpty()
-    }
+    val displaySummary = guestSettingSummary(device, GuestSettings.resolution)
+    val screenOff = GuestSettings.backgroundScreenOff
+    val screenOffSummary = guestSettingSummary(device, screenOff)
 
     MiuixSettingsScaffold(
         title = device?.name ?: "虚拟机",
@@ -303,11 +304,16 @@ fun MiuixVmManagePage(id: String, useBlur: Boolean) {
         }
 
         // 4. 「显示」分组：位于启动主按钮与「运行」之间（docs/display-settings/02 §2）。
-        miuixSection(VmDisplayTexts.GROUP) {
+        miuixSection(GuestSettings.resolution.category.title) {
             BasicComponent(
                 title = VmDisplayTexts.TITLE,
                 summary = displaySummary,
                 onClick = { navigator.push(Route.VmDisplay(id)) },
+            )
+            BasicComponent(
+                title = screenOff.title,
+                summary = screenOffSummary,
+                onClick = { navigator.push(Route.GuestSetting(screenOff.key, id)) },
             )
         }
 
