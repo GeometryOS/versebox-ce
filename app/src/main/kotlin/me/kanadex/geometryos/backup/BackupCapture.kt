@@ -45,23 +45,27 @@ internal class BackupCapture(context: Context) {
         onStage: (String) -> Unit,
         checkActive: () -> Unit,
     ): UUID {
-        val started = System.currentTimeMillis()
-        val events = mutableListOf("服务已确认实例停止")
+        val record = RecordCollector.beginHostOperation(app, device.id, device.name, device.romId,
+            RecordKind.BACKUP_VM, force = true)
+        fun step(message: String) = RecordCollector.appendOperation(app, record, device, "backup", "step", message)
+        step("服务已确认实例停止")
         val repository = RomRepository.get(app)
         var result: UUID? = null
         var failure: Exception? = null
         try {
+            checkNotNull(record) { "无法登记备份操作" }
             checkActive()
             require(!device.legacy && device.root.isNotEmpty()) { "旧布局实例尚无法创建完整备份" }
             onStage("正在读取虚拟机设置")
-            val work = library.newWorkspace()
+            val work = library.newWorkspace(record)
+            step("已创建备份临时工作区：backups/staging/record-$record")
             try {
                 val source = RomSource.entries.firstOrNull { it.name == device.romSource }
                 val ref = RomRef(device.romId, source, device.romPayload)
                 val row = repository.rowFor(ref)
                 val selection = BackupRomSelection(RomKeys.idOf(device.romId), RomKeys.versionOf(device.romId),
                     device.romPayload, device.romSource, row?.displayName ?: device.romId)
-                events += "已读取名称、显示模式和 ROM 选择 " + selection.key
+                step("已读取名称、显示模式和 ROM 选择 " + selection.key)
                 val rom = if (includeRom) {
                     val file = work.resolve("rom.zip")
                     val total = row?.archiveBytes ?: 0L
@@ -88,10 +92,10 @@ internal class BackupCapture(context: Context) {
                     onStage(backupCopyStage("正在复制所选 ROM 原包", copied, total))
                     val properties = RomPackage.read(file)
                     check(properties.key == selection.key && properties.payloadSha256 == selection.payloadSha256)
-                    events += "已复制所选 ROM 原包 bytes=" + file.length()
+                    step("已复制所选 ROM 原包 bytes=" + file.length())
                     file
                 } else {
-                    events += "保留 ROM 选择，省略原包"
+                    step("保留 ROM 选择，省略原包")
                     null
                 }
                 val packageInfo = app.packageManager.getPackageInfo(app.packageName, 0)
@@ -107,7 +111,7 @@ internal class BackupCapture(context: Context) {
                     val record = value.phase != lastPhase || now - lastTime >= 1_000_000_000L ||
                         (terminal && value.files != lastFiles)
                     if (record) {
-                        events += "phase=" + value.phase + " files=" + value.files + "/" + value.totalFiles + " bytes=" + value.bytes
+                        step("phase=" + value.phase + " files=" + value.files + "/" + value.totalFiles + " bytes=" + value.bytes)
                         lastPhase = value.phase
                         lastTime = now
                         lastFiles = value.files
@@ -117,7 +121,7 @@ internal class BackupCapture(context: Context) {
                         publish(value)
                     }
                 }
-                events += "正在写入备份包"
+                step("正在写入备份包")
                 onStage("正在写入备份包")
                 val staged = work.resolve("backup.zip")
                 val root = VmRegistry.get(app).rootOf(device)
@@ -128,18 +132,18 @@ internal class BackupCapture(context: Context) {
                     ), client, rom, progress, checkActive,
                     derivedLinks(repository, row, rom, root),
                     onOmitted = { omitted ->
-                        events += "省略运行期端点 " + omitted.runtimeEntries + " 个，派生链接 " + omitted.derivedLinks +
-                            " 个，按原文保存链接 " + omitted.literalLinks + " 个"
+                        step("省略运行期端点 " + omitted.runtimeEntries + " 个，派生链接 " + omitted.derivedLinks +
+                            " 个，按原文保存链接 " + omitted.literalLinks + " 个")
                     })
                 checkActive()
-                events += "正在登记备份"
+                step("正在登记备份")
                 onStage("正在登记备份")
                 return library.publish(staged, manifest).also {
                     result = it
-                    events += "已登记备份 " + it
+                    step("已登记备份 " + it)
                 }
             } finally {
-                work.deleteRecursively()
+                library.cleanupWorkspace(work, record, device.id)
             }
         } catch (error: Exception) {
             failure = error
@@ -151,8 +155,7 @@ internal class BackupCapture(context: Context) {
                 result != null -> RecordStatus.SUCCESS
                 else -> RecordStatus.FAILED
             }
-            RecordCollector.recordMeta(app, device.id, device.name, device.romId, null, 0, RecordKind.BACKUP_VM,
-                status, issue?.message ?: "备份虚拟机", started, events, issue)
+            RecordCollector.finishHostOperation(app, record, status, issue?.message ?: "备份虚拟机", issue)
             AuditBootstrap.emit(app, "vm_backup_create", mapOf("vm" to device.id, "backup" to result?.toString().orEmpty(),
                 "status" to status.name, "reason" to issue?.message.orEmpty()))
         }

@@ -79,9 +79,9 @@ object RecordCollector {
                 System.currentTimeMillis(), recordId, sequence, stage, event, message, failure,
             )
             val channel = if (stage == "startup") LogChannel.STARTUP else LogChannel.OPERATION
-            AuditBootstrap.logBuffers(context).append(vmId, channel, line)
             appendBounded(file, recordId, line.toByteArray(Charsets.UTF_8))
             liveChanges.tryEmit(recordId)
+            AuditBootstrap.logBuffers(context).append(vmId, channel, line)
         }.onFailure { Log.w(TAG, "操作日志写入失败 record=$recordId stage=$stage", it) }
     }
 
@@ -122,9 +122,16 @@ object RecordCollector {
         message: String,
         failure: Throwable? = null,
     ) {
+        appendHostOperation(context, recordId, device.id, stage, event, message, failure)
+    }
+
+    internal fun appendHostOperation(
+        context: Context, recordId: Long?, vmId: String, stage: String, event: String, message: String,
+        failure: Throwable? = null,
+    ) {
         val id = recordId?.takeIf { it > 0L } ?: return
         val sequence = operationSequences[id]?.getAndIncrement() ?: return
-        writeOperationEvent(context, pendingOperationLog(context, id), device.id, id, sequence, stage, event, message, failure)
+        writeOperationEvent(context, pendingOperationLog(context, id), vmId, id, sequence, stage, event, message, failure)
     }
 
     /** 记录总开关。键名唯一来源在 AppPreferences.KEY_COLLECT_RECORDS。 */
@@ -132,19 +139,26 @@ object RecordCollector {
         .getSharedPreferences(AppPreferences.FILE_NAME, Context.MODE_PRIVATE)
         .getBoolean(AppPreferences.KEY_COLLECT_RECORDS, true)
 
-    fun begin(context: Context, device: VmDevice, rom: RomSpec?, kind: RecordKind): Long? = runCatching {
-        if (!enabled(context)) return@runCatching null
+    fun begin(context: Context, device: VmDevice, rom: RomSpec?, kind: RecordKind): Long? =
+        beginHostOperation(context, device.id, device.name, device.romId, kind, rom)
+
+    internal fun beginHostOperation(
+        context: Context, vmId: String, vmName: String, romId: String, kind: RecordKind,
+        rom: RomSpec? = null, force: Boolean = false,
+    ): Long? = runCatching {
+        if (!force && !enabled(context)) return@runCatching null
         val store = RecordStore.get(context)
         val info = context.packageManager.getPackageInfo(context.packageName, 0)
         val values = ContentValues().apply {
-            put("vm_id", device.id)
-            put("vm_name", device.name)
-            put("rom_id", device.romId)
+            put("vm_id", vmId)
+            put("vm_name", vmName)
+            put("rom_id", romId)
             put("rom_name", rom?.name)
             put("android_version", rom?.androidVersion)
             put("api_level", rom?.apiLevel ?: 0)
             put("kind", kind.name)
             put("status", RecordStatus.RUNNING.name)
+            put("process_owner", RecordRecovery.processOwner)
             put("started_at", System.currentTimeMillis())
             put("app_version", "${info.versionName} (${info.longVersionCode})")
             put("host_release", "Android ${Build.VERSION.RELEASE} / API ${Build.VERSION.SDK_INT}")
@@ -157,10 +171,10 @@ object RecordCollector {
                 val operationFile = pendingOperationLog(context, id)
                 operationFile.parentFile?.mkdirs()
                 operationFile.writeText("", Charsets.UTF_8)
-                writeOperationEvent(context, operationFile, device.id, id, 0, kind.name, "accepted", "操作已登记")
+                writeOperationEvent(context, operationFile, vmId, id, 0, kind.name, "accepted", "操作已登记")
             }.onFailure { Log.w(TAG, "操作日志初始化失败 record=$id", it) }
         }
-        Log.i(TAG, "RECORD_BEGIN id=$id vm=${device.id} kind=$kind")
+        Log.i(TAG, "RECORD_BEGIN id=$id vm=${vmId} kind=$kind")
         id.takeIf { it > 0 }
     }.onFailure { Log.w(TAG, "RECORD_BEGIN 失败：${it.message}") }.getOrNull()
 
@@ -284,8 +298,65 @@ object RecordCollector {
         }
     }
 
+    internal fun hostArchiveRequest(context: Context, record: VmRecord, status: RecordStatus, source: File) =
+        ArchiveRequest(
+            vmId = record.vmId,
+            recordId = record.id,
+            sessionId = SessionId.Legacy,
+            kind = record.kind.name,
+            status = status.name,
+            outcome = AuditIndex.outcome(status, record.kind),
+            targetDir = File(context.filesDir, "records/" + archivePart(record.vmId) + "/" + record.id).absolutePath,
+            roots = listOf(ScanRoot(source.absolutePath, "key/")),
+            expected = listOf("key/operation.log"),
+        )
+
+    internal fun finishHostOperation(
+        context: Context, id: Long?, status: RecordStatus, detail: String, failure: Throwable? = null,
+        restoredDevice: VmDevice? = null,
+    ) {
+        if (id == null) return
+        try {
+            val store = RecordStore.get(context)
+            val original = store.find(id) ?: return
+            val record = restoredDevice?.let { original.copy(vmId = it.id, vmName = it.name, romId = it.romId) } ?: original
+            val pending = pendingOperationLog(context, id)
+            appendHostOperation(context, id, original.vmId, "operation", status.name.lowercase(), detail, failure)
+            val request = hostArchiveRequest(context, record, status, checkNotNull(pending.parentFile)).copy(
+                keyTruncated = operationTruncation(id),
+            )
+            val result = kotlinx.coroutines.runBlocking { AuditBootstrap.engine(context).archive(request) }
+            check(result is ArchiveResult.Success && result.manifest.files.any { it.path == "key/operation.log" }) {
+                "操作关键日志未归档：$result"
+            }
+            val now = System.currentTimeMillis()
+            if (store.updateRunning(id, ContentValues().apply {
+                put("vm_id", record.vmId)
+                put("vm_name", record.vmName)
+                put("rom_id", record.romId)
+                put("status", status.name)
+                put(if (status == RecordStatus.FAILED) "failure" else "summary", detail.take(160))
+                put("finished_at", now)
+                put("duration_ms", (now - record.startedAt).coerceAtLeast(0))
+                put("log_dir", relativeToFiles(context, request.targetDir))
+                put("event_count", operationSequences[id]?.get() ?: 0)
+            })) {
+                pending.delete()
+                pending.parentFile?.delete()
+            }
+        } catch (problem: Exception) {
+            Log.w(TAG, "操作归档未完成 id=$id", problem)
+        } finally {
+            operationSequences.remove(id)
+            keyLogTrimmed.remove(id)
+        }
+    }
+
+    private fun operationTruncation(id: Long): String? =
+        if (keyLogTrimmed[id] == true) SnapshotPlan.byteLabel(MAX_RUNTIME_OPERATION_LOG_BYTES.toLong() / 2) else null
+
     private fun archivePart(value: String): String =
-        value.replace(Regex("[^A-Za-z0-9._-]"), "_").take(80).ifBlank { "unknown" }
+        value.replace(Regex("[^A-Za-z0-9._-]"), "_").take(80).takeUnless { it.isBlank() || it == "." || it == ".." } ?: "unknown"
 
     /**
      * 收尾：归档 + 摘要 + 索引。
@@ -410,6 +481,7 @@ object RecordCollector {
     /** 记录被删除时顺带清掉它的归档目录（索引与文件不同步会越长越胖）。 */
     fun deleteArchives(context: Context, records: List<VmRecord>) {
         for (record in records) {
+            if (record.status == RecordStatus.RUNNING) continue
             val pending = pendingOperationLog(context, record.id)
             pending.delete()
             pending.parentFile?.delete()

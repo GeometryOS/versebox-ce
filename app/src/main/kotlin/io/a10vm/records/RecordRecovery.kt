@@ -5,83 +5,126 @@ package io.a10vm.records
 import android.content.ContentValues
 import android.content.Context
 import android.util.Log
-import me.kanadex.geometryos.audit.model.SessionId
-import io.a10vm.runtime.VmRegistry
+import java.io.File
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import me.kanadex.geometryos.audit.ArchiveResult
+import me.kanadex.geometryos.audit.OperationLogText
+import me.kanadex.geometryos.audit.android.AuditBootstrap
+import me.kanadex.geometryos.audit.json.ManifestJson
+import me.kanadex.geometryos.backup.BackupLibrary
 
-/**
- * 孤儿记录收尾。
- *
- * 一条记录只有在 `RecordCollector.finish` 被调用后才会离开 RUNNING 状态。
- * 如果应用/服务在操作过程中被系统杀掉，那次 `finish` 永远不会发生，
- * 记录就会一直停在「进行中」并且没有归档 —— 之后导出还会是空包。
- *
- * 判断依据是**运行时上报的 recordId**（`VmRuntime.recordId`）：
- * 只要还有活着的运行时报着这个 id，就说明这次操作还在进行，绝对不能碰；
- * 只有没人认领的记录才会被标成 CANCELLED 并补做归档。
+/*
+ * 主进程负责上一进程遗留的操作记录。归档发布后才提交终态，
+ * 发布前保留原始关键日志，发布后依据已验证的归档补交索引。
  */
 object RecordRecovery {
-    private const val TAG = "A10VM_RECORDS"
+    internal val processOwner = UUID.randomUUID().toString()
+    private val lock = Mutex()
+    private const val KEY_LOG = "key/operation.log"
+    private val sequencePattern = Regex("seq=([0-9]+)]")
 
-    /** 太新的记录不碰：给它留出正常收尾的时间，避免和正在写的记录抢。 */
-    private const val MIN_AGE_MS = 30_000L
+    suspend fun reconcile(context: Context): Int = reconcile(context, processOwner)
 
-    /**
-     * @param liveRecordIds 当前仍有运行时在跟踪的记录 id 集合（来自服务上报）。
-     * @return 实际收尾的记录条数。
-     */
-    suspend fun reconcile(context: Context, liveRecordIds: Set<Long>): Int {
+    internal enum class Checkpoint { CLEANED, PUBLISHED }
+
+    internal suspend fun reconcile(
+        context: Context, owner: String, checkpoint: (Checkpoint) -> Unit = {},
+    ): Int = lock.withLock {
         val store = RecordStore.get(context)
-        val registry = VmRegistry.get(context)
-        val running = runCatching {
-            store.query(RecordFilter(status = RecordStatus.RUNNING))
-        }.getOrElse {
-            Log.w(TAG, "RECOVER 查询失败：${it.message}")
-            return 0
+        val pending = try {
+            store.interruptedOperations(owner)
+        } catch (failure: Exception) {
+            Log.w("A10VM_RECORDS", "查询待恢复记录失败", failure)
+            return@withLock 0
         }
-        if (running.isEmpty()) return 0
-
-        val now = System.currentTimeMillis()
-        var recovered = 0
-        for (record in running) {
-            if (record.id in liveRecordIds) continue
-            if (now - record.startedAt < MIN_AGE_MS) continue
-            val device = runCatching {
-                registry.list().firstOrNull { it.id == record.vmId }
-            }.getOrNull()
-            val detail = "应用在「" + record.kind.label + "」结束前退出，这次操作被中断，已自动收尾"
-            if (device != null) {
-                runCatching {
-                    RecordCollector.finish(
-                        context,
-                        record.id,
-                        device,
-                        record.kind,
-                        RecordStatus.CANCELLED,
-                        detail,
-                        // 被中断的记录找不到它属于哪次会话（索引里没有 session 列，见 05 债务 D-1），
-                        // 清单里如实写 legacy，而不是编一个 id。
-                        SessionId.Legacy,
-                    )
-                    recovered++
-                }.onFailure { Log.w(TAG, "RECOVER 归档失败 id=${record.id}：${it.message}") }
-            } else {
-                // 虚拟机已经不在了：只收尾索引，没有目录可归档。
-                runCatching {
-                    store.update(
-                        record.id,
-                        ContentValues().apply {
-                            put("status", RecordStatus.CANCELLED.name)
-                            put("failure", null as String?)
-                            put("summary", detail)
-                            put("finished_at", now)
-                            put("duration_ms", (now - record.startedAt).coerceAtLeast(0))
-                        },
-                    )
-                    recovered++
-                }.onFailure { Log.w(TAG, "RECOVER 收尾失败 id=${record.id}：${it.message}") }
+        var count = 0
+        for (entry in pending) {
+            try {
+                if (recover(context, store, entry, checkpoint)) count++
+            } catch (failure: CancellationException) {
+                throw failure
+            } catch (failure: Exception) {
+                Log.w("A10VM_RECORDS", "记录 ${entry.record.id} 恢复未完成", failure)
+                AuditBootstrap.emit(context, "operation_recovery_pending", mapOf("record" to entry.record.id,
+                    "reason" to failure.javaClass.simpleName))
             }
         }
-        if (recovered > 0) Log.i(TAG, "RECOVER ids=${running.size} 收尾=$recovered")
-        return recovered
+        count
+    }
+
+    private suspend fun recover(
+        context: Context, store: RecordStore, entry: RecordStore.Interrupted, checkpoint: (Checkpoint) -> Unit,
+    ): Boolean {
+        val record = entry.record
+        val at = entry.at ?: System.currentTimeMillis().also { time ->
+            check(store.updateRunning(record.id, ContentValues().apply { put("interrupted_at", time) }))
+        }
+        val cleanup = entry.cleanup ?: when (record.kind) {
+            RecordKind.BACKUP_VM, RecordKind.RESTORE_VM, RecordKind.IMPORT_VM_BACKUP ->
+                BackupLibrary.get(context).discardInterruptedWorkspace(record.id)
+            else -> "此操作没有登记可回收的临时目录"
+        }.also { message ->
+            check(store.updateRunning(record.id, ContentValues().apply { put("recovery_cleanup", message) }))
+            checkpoint(Checkpoint.CLEANED)
+        }
+        val detail = "应用未正常关闭，「${record.kind.label}」操作中断"
+        val original = RecordCollector.pendingOperationLog(context, record.id)
+        val source = File(original.parentFile, "recovery")
+        val request = RecordCollector.hostArchiveRequest(context, record, RecordStatus.FAILED, source)
+        val target = File(request.targetDir)
+        val published = File(target, KEY_LOG)
+        val terminal = "[recovery/failed] $detail"
+        if (!isPublished(target, record, published, terminal)) {
+            source.mkdirs()
+            val input = original.takeIf(File::isFile)?.readText().orEmpty()
+            val complete = input.substringBeforeLast('\n', "")
+            var sequence = complete.lineSequence().mapNotNull {
+                sequencePattern.find(it)?.groupValues?.get(1)?.toIntOrNull()
+            }.maxOrNull()?.plus(1) ?: 0
+            File(source, "operation.log").bufferedWriter().use { writer ->
+                if (complete.isNotEmpty()) { writer.write(complete); writer.newLine() }
+                if (input.isEmpty() || !input.endsWith('\n')) {
+                    writer.write(OperationLogText.event(at, record.id, sequence++, "recovery", "evidence",
+                        "原操作日志缺失或末行未写完，已保留可读取的完整行"))
+                }
+                writer.write(OperationLogText.event(at, record.id, sequence++, "recovery", "cleanup", cleanup))
+                writer.write(OperationLogText.event(at, record.id, sequence, "recovery", "failed", detail))
+            }
+            val result = AuditBootstrap.engine(context).archive(request)
+            check(result is ArchiveResult.Success && isPublished(target, record, published, terminal)) {
+                "失败归档未发布：$result"
+            }
+        }
+        checkpoint(Checkpoint.PUBLISHED)
+        java.nio.file.Files.deleteIfExists(original.toPath())
+        java.nio.file.Files.deleteIfExists(source.resolve("operation.log").toPath())
+        java.nio.file.Files.deleteIfExists(source.toPath())
+        original.parentFile?.let { java.nio.file.Files.deleteIfExists(it.toPath()) }
+        val finished = store.updateRunning(record.id, ContentValues().apply {
+            put("status", RecordStatus.FAILED.name)
+            put("failure", detail)
+            putNull("summary")
+            put("finished_at", at)
+            put("duration_ms", (at - record.startedAt).coerceAtLeast(0))
+            put("log_dir", target.relativeTo(context.filesDir).invariantSeparatorsPath)
+            put("event_count", published.useLines { lines -> lines.count { !it.contains("] | ") } })
+        })
+        if (finished) {
+            AuditBootstrap.emit(context, "operation_interrupted", mapOf("record" to record.id, "kind" to record.kind.name))
+        }
+        return finished
+    }
+
+    private fun isPublished(target: File, record: VmRecord, log: File, terminal: String): Boolean {
+        val manifest = try {
+            ManifestJson.decode(File(target, "manifest.json").readText())
+        } catch (_: java.io.FileNotFoundException) { null } ?: return false
+        return manifest.recordId == record.id && manifest.vmId == record.vmId &&
+            manifest.kind == record.kind.name && manifest.status == RecordStatus.FAILED.name &&
+            manifest.files.any { it.path == KEY_LOG && log.isFile && log.length() == it.stored } &&
+            log.useLines { lines -> lines.lastOrNull()?.endsWith(terminal) == true }
     }
 }

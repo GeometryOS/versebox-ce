@@ -8,6 +8,11 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.net.Uri
 import io.a10vm.core.ApplicationSingleton
+import io.a10vm.records.RecordCollector
+import io.a10vm.records.RecordKind
+import io.a10vm.records.RecordStatus
+import kotlinx.coroutines.CancellationException
+import me.kanadex.geometryos.audit.android.AuditBootstrap
 import java.io.File
 import java.nio.file.Files
 import java.util.UUID
@@ -68,10 +73,42 @@ internal class BackupLibrary(context: Context) {
         }
     }
 
-    fun newWorkspace(): File {
-        val staging = File(home, "staging").toPath()
+    private fun stagingRoot(): java.nio.file.Path {
+        val root = app.filesDir.canonicalFile.toPath()
+        val staging = root.resolve("backups/staging")
+        check(staging.toFile().canonicalFile.toPath() == staging) { "备份临时区路径异常" }
+        return staging
+    }
+
+    fun newWorkspace(recordId: Long): File {
+        require(recordId > 0)
+        val staging = stagingRoot()
         Files.createDirectories(staging)
-        return Files.createTempDirectory(staging, "operation-").toFile()
+        return Files.createDirectory(staging.resolve("record-$recordId")).toFile()
+    }
+
+    fun discardInterruptedWorkspace(recordId: Long): String {
+        require(recordId > 0)
+        val target = stagingRoot().resolve("record-$recordId")
+        val label = "backups/staging/record-$recordId"
+        if (Files.notExists(target, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return "$label 已不存在"
+        check(Files.isDirectory(target, java.nio.file.LinkOption.NOFOLLOW_LINKS)) { "$label 不是操作工作目录" }
+        discardWorkspace(target.toFile())
+        return "$label 已清理"
+    }
+
+    fun discardWorkspace(work: File) {
+        val target = work.toPath()
+        check(target.parent == stagingRoot() && Files.isDirectory(target, java.nio.file.LinkOption.NOFOLLOW_LINKS))
+        Files.walk(target).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach { Files.delete(it) } }
+    }
+
+    fun cleanupWorkspace(work: File, record: Long?, vmId: String) {
+        val problem = runCatching { discardWorkspace(work) }.exceptionOrNull()
+        RecordCollector.appendHostOperation(app, record, vmId, "backup", "cleanup",
+            if (problem == null) "备份临时工作区已清理" else "备份临时工作区清理失败", problem)
+        if (problem != null) AuditBootstrap.emit(app, "vm_backup_staging_cleanup_failed",
+            mapOf("record" to (record ?: 0L), "reason" to problem.javaClass.simpleName))
     }
 
     fun archive(id: UUID): File = File(archives, "$id.zip").also {
@@ -113,13 +150,22 @@ internal class BackupLibrary(context: Context) {
         checkActive: () -> Unit,
         onStage: (String) -> Unit = {},
     ): UUID {
-        val work = newWorkspace()
+        val record = checkNotNull(RecordCollector.beginHostOperation(
+            app, "backups", "导入虚拟机备份", "", RecordKind.IMPORT_VM_BACKUP, force = true,
+        )) { "无法登记导入操作" }
+        fun stage(text: String) {
+            RecordCollector.appendHostOperation(app, record, "backups", "backup", "step", text)
+            onStage(text)
+        }
+        var work: File? = null
+        var failure: Exception? = null
         try {
-            val staged = File(work, "incoming.zip")
+            val workspace = newWorkspace(record).also { work = it }
+            val staged = File(workspace, "incoming.zip")
             val total = runCatching {
                 app.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length }
             }.getOrNull() ?: -1L
-            onStage(backupCopyStage("正在复制备份文件", 0L, total))
+            stage(backupCopyStage("正在复制备份文件", 0L, total))
             requireNotNull(app.contentResolver.openInputStream(uri)) { "无法读取备份文件" }.use { input ->
                 staged.outputStream().buffered().use { output ->
                     val bytes = ByteArray(DEFAULT_BUFFER_SIZE * 8)
@@ -140,13 +186,17 @@ internal class BackupLibrary(context: Context) {
                     onStage(backupCopyStage("正在复制备份文件", copied, total))
                 }
             }
-            onStage("正在校验备份内容")
+            stage("正在校验备份内容")
             val metadata = BackupArchive.verify(staged, progress, checkActive)
             checkActive()
-            onStage("正在登记备份")
+            stage("正在登记备份")
             return publish(staged, metadata)
+        } catch (problem: Exception) {
+            failure = problem
+            throw problem
         } finally {
-            work.deleteRecursively()
+            work?.let { cleanupWorkspace(it, record, "backups") }
+            finishOperation(record, failure, "备份已导入")
         }
     }
 
@@ -165,13 +215,33 @@ internal class BackupLibrary(context: Context) {
             EmbeddedRom(properties, bytes)
         }
 
-    fun export(id: UUID, uri: Uri) = synchronized(lock) {
-        archive(id).inputStream().buffered().use { input ->
-            requireNotNull(app.contentResolver.openOutputStream(uri, "wt")) { "无法写入导出文件" }.use { output ->
-                input.copyTo(output)
+    fun export(id: UUID, uri: Uri) {
+        val record = RecordCollector.beginHostOperation(app, id.toString(), "导出虚拟机备份", "", RecordKind.EXPORT_VM_BACKUP)
+        var failure: Exception? = null
+        try {
+            RecordCollector.appendHostOperation(app, record, id.toString(), "backup", "step", "正在写入所选导出文件")
+            synchronized(lock) {
+                archive(id).inputStream().buffered().use { input ->
+                    requireNotNull(app.contentResolver.openOutputStream(uri, "wt")) { "无法写入导出文件" }.use { output ->
+                        input.copyTo(output)
+                    }
+                }
             }
+        } catch (problem: Exception) {
+            failure = problem
+            throw problem
+        } finally {
+            finishOperation(record, failure, "备份已导出")
         }
-        Unit
+    }
+
+    private fun finishOperation(record: Long?, failure: Exception?, success: String) {
+        val status = when (failure) {
+            null -> RecordStatus.SUCCESS
+            is CancellationException -> RecordStatus.CANCELLED
+            else -> RecordStatus.FAILED
+        }
+        RecordCollector.finishHostOperation(app, record, status, failure?.message ?: success, failure)
     }
 
     fun share(id: UUID) {

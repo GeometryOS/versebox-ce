@@ -342,25 +342,11 @@ class AppState(private val context: Context) {
         onDisconnected = { _runtimes.value = emptyMap() },
     )
 
-    /**
-     * 绑定服务，并在启动一次之后做一次「孤儿记录收尾」：
-     * 只有**没有运行时认领**的 RUNNING 记录才会被标成 CANCELLED 并补归档，
-     * 所以正在启动/正在运行的虚拟机不会被动到。
-     */
     fun bind() {
         vm.bind()
-        scope.launch {
-            // 等服务把在跑的实例报上来再判断（最多等 5 秒），避免把活着的记录误收尾。
-            val deadline = System.currentTimeMillis() + 5_000
-            while (_runtimes.value.isEmpty() && System.currentTimeMillis() < deadline) {
-                kotlinx.coroutines.delay(250)
-            }
-            val live = _runtimes.value.values.mapNotNull { it.recordId }.toSet()
-            withContext(Dispatchers.IO) {
-                io.a10vm.records.RecordRecovery.reconcile(context, live)
-            }
-            // 收尾可能补写了归档，容量视图要跟着更新一次（页面顶部读的就是它）。
-            refreshAudit()
+        val app = context.applicationContext
+        AuditBootstrap.scope.launch(Dispatchers.IO) {
+            io.a10vm.records.RecordRecovery.reconcile(app)
         }
     }
 

@@ -24,7 +24,7 @@ class RecordStore private constructor(context: Context) {
          * 2：新增 child_limit_state（子进程限制检测结论），见 [saveLimitState]。
          * 3：新增 rom_install（ROM 登记，见 docs/rom-package/06 §4）——**只加表，不 DROP**。
          */
-        private const val DB_VERSION = 4
+        private const val DB_VERSION = 5
         private const val TABLE = "vm_record"
         private const val TABLE_LIMIT = "child_limit_state"
         private const val TABLE_ROM = "rom_install"
@@ -67,7 +67,10 @@ class RecordStore private constructor(context: Context) {
                     host_release TEXT NOT NULL DEFAULT '',
                     host_model TEXT NOT NULL DEFAULT '',
                     log_dir TEXT,
-                    event_count INTEGER NOT NULL DEFAULT 0
+                    event_count INTEGER NOT NULL DEFAULT 0,
+                    process_owner TEXT,
+                    interrupted_at INTEGER,
+                    recovery_cleanup TEXT
                 )
                 """.trimIndent()
             )
@@ -86,6 +89,11 @@ class RecordStore private constructor(context: Context) {
             if (oldVersion < 3) createRomTable(db)
             if (oldVersion == 3) db.execSQL("ALTER TABLE $TABLE_ROM ADD COLUMN archive_bytes INTEGER NOT NULL DEFAULT 0")
             if (oldVersion < 4) createRomSizeTable(db)
+            if (oldVersion < 5) {
+                db.execSQL("ALTER TABLE $TABLE ADD COLUMN process_owner TEXT")
+                db.execSQL("ALTER TABLE $TABLE ADD COLUMN interrupted_at INTEGER")
+                db.execSQL("ALTER TABLE $TABLE ADD COLUMN recovery_cleanup TEXT")
+            }
         }
 
         /**
@@ -160,6 +168,27 @@ class RecordStore private constructor(context: Context) {
         bump()
     }
 
+    internal data class Interrupted(val record: VmRecord, val at: Long?, val cleanup: String?)
+
+    internal fun interruptedOperations(owner: String): List<Interrupted> = lock.withLock {
+        db().query(TABLE, null, "status=? AND (process_owner IS NULL OR process_owner<>?)",
+            arrayOf(RecordStatus.RUNNING.name, owner), null, null, "id ASC").use { cursor ->
+            val time = cursor.getColumnIndexOrThrow("interrupted_at")
+            val cleanup = cursor.getColumnIndexOrThrow("recovery_cleanup")
+            buildList {
+                while (cursor.moveToNext()) add(Interrupted(cursor.toRecord(),
+                    if (cursor.isNull(time)) null else cursor.getLong(time), cursor.getString(cleanup)))
+            }
+        }
+    }
+
+    internal fun updateRunning(id: Long, values: ContentValues): Boolean = lock.withLock {
+        val updated = db().update(TABLE, values, "id=? AND status=?",
+            arrayOf(id.toString(), RecordStatus.RUNNING.name)) == 1
+        if (updated) bump()
+        updated
+    }
+
     fun find(id: Long): VmRecord? = lock.withLock {
         db().query(TABLE, null, "id=?", arrayOf(id.toString()), null, null, null).use { cursor ->
             if (cursor.moveToFirst()) cursor.toRecord() else null
@@ -190,12 +219,13 @@ class RecordStore private constructor(context: Context) {
     fun delete(ids: Collection<Long>) = lock.withLock {
         if (ids.isEmpty()) return@withLock
         val placeholders = ids.joinToString(",") { "?" }
-        db().delete(TABLE, "id IN ($placeholders)", ids.map { it.toString() }.toTypedArray())
+        db().delete(TABLE, "status<>? AND id IN ($placeholders)",
+            (listOf(RecordStatus.RUNNING.name) + ids.map { it.toString() }).toTypedArray())
         bump()
     }
 
     fun clear() = lock.withLock {
-        db().delete(TABLE, null, null)
+        db().delete(TABLE, "status<>?", arrayOf(RecordStatus.RUNNING.name))
         bump()
     }
 
@@ -358,7 +388,7 @@ class RecordStore private constructor(context: Context) {
     private fun trim() {
         runCatching {
             db().execSQL(
-                "DELETE FROM $TABLE WHERE id NOT IN (SELECT id FROM $TABLE ORDER BY started_at DESC LIMIT $MAX_ROWS)",
+                "DELETE FROM $TABLE WHERE status<>'RUNNING' AND id NOT IN (SELECT id FROM $TABLE WHERE status<>'RUNNING' ORDER BY started_at DESC LIMIT $MAX_ROWS)",
             )
         }.onFailure { Log.w(TAG, "裁剪记录失败：${it.message}") }
     }
