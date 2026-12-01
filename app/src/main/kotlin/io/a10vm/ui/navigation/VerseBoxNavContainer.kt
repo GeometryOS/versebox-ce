@@ -226,6 +226,29 @@ fun VerseBoxNavContainer(uiState: ThemeState, mainContent: @Composable () -> Uni
                     if (uiState.useMiuix) MiuixCreateVmPage(useBlur, route) else CreateVmPage(useBlur, route)
                 }
             }
+            entry<Route.VmImport>(swipeDismiss = NavSwipeDirection.None) { key ->
+                VerseBoxNavEntry(interceptPredictiveBack, onBack) {
+                    me.kanadex.geometryos.transfer.GuestImportScreen(
+                        key.id, uiState.useMiuix, useBlur, { navigator.pop() },
+                        { navigator.push(Route.VmAppPicker(key.id)) },
+                    )
+                }
+            }
+            entry<Route.VmAppPicker>(swipeDismiss = swipeBackDirection) { key ->
+                VerseBoxNavEntry(interceptPredictiveBack, onBack) {
+                    me.kanadex.geometryos.transfer.GuestAppPickerScreen(key.id, uiState.useMiuix, useBlur) { navigator.pop() }
+                }
+            }
+            entry<Route.VmTaskQueue>(swipeDismiss = swipeBackDirection) { key ->
+                VerseBoxNavEntry(interceptPredictiveBack, onBack) {
+                    val padding = androidx.compose.foundation.layout.PaddingValues()
+                    if (uiState.useMiuix) {
+                        io.a10vm.ui.page.miuix.settings.history.MiuixHistoryPage(useBlur, "虚拟机任务队列", padding, key.id)
+                    } else {
+                        io.a10vm.ui.page.main.settings.history.HistoryPage(useBlur, title = "虚拟机任务队列", outerPadding = padding, taskQueueVmId = key.id)
+                    }
+                }
+            }
             entry<Route.VmManage>(swipeDismiss = swipeBackDirection) { key ->
                 VerseBoxNavEntry(interceptPredictiveBack, onBack) {
                     if (uiState.useMiuix) MiuixVmManagePage(key.id, useBlur) else VmManagePage(key.id, useBlur)

@@ -31,6 +31,8 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -234,12 +236,6 @@ fun VmManagePage(id: String, useBlur: Boolean) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(topAppBarState)
     val backdrop = rememberMaterial3BlurBackdrop(useBlur)
 
-    val pickApk = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let { appState.installApk(id, it.toString()) }
-    }
-    val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isNotEmpty()) appState.importFiles(id, uris.map { it.toString() })
-    }
     var showRename by remember { mutableStateOf(false) }
     var confirmStop by remember { mutableStateOf(false) }
     val collection by appState.logCollectionState.collectAsStateWithLifecycle()
@@ -295,6 +291,20 @@ fun VmManagePage(id: String, useBlur: Boolean) {
                 modifier = Modifier.verseBoxMaterial3BlurEffect(backdrop),
                 windowInsets = TopAppBarDefaults.windowInsets.add(WindowInsets(left = 12.dp)),
                 title = { Text(device?.name ?: "虚拟机") },
+                actions = {
+                    var menuOpen by remember { mutableStateOf(false) }
+                    Box {
+                        IconButton(onClick = { menuOpen = true }) {
+                            Icon(AppIcons.MoreVert, contentDescription = "更多")
+                        }
+                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            DropdownMenuItem(text = { Text("当前虚拟机任务队列") }, onClick = {
+                                menuOpen = false
+                                navigator.push(Route.VmTaskQueue(id))
+                            })
+                        }
+                    }
+                },
                 scrollBehavior = scrollBehavior,
                 navigationIcon = {
                     IconButton(onClick = { navigator.pop() }) {
@@ -491,38 +501,13 @@ fun VmManagePage(id: String, useBlur: Boolean) {
             }
 
             item {
-                SegmentedColumn(title = "导入与权限") {
-                    item {
-                        NavigationItemWidget(
-                            icon = AppIcons.InstallPackageSource,
-                            title = "安装 APK",
-                            description = "把宿主上的 APK 装进虚拟机",
-                            onClick = { pickApk.launch(arrayOf("application/vnd.android.package-archive")) },
-                        )
-                    }
-                    item {
-                        NavigationItemWidget(
-                            icon = AppIcons.Download,
-                            title = "导入文件",
-                            description = "把宿主文件拷进虚拟机共享目录",
-                            onClick = { pickFiles.launch(arrayOf("*/*")) },
-                        )
-                    }
-                    item {
-                        NavigationItemWidget(
-                            icon = AppIcons.Launcher,
-                            title = "导入已安装应用",
-                            description = "从宿主已装应用里挑几个装进来",
-                            onClick = {
-                                val activity = context as? android.app.Activity
-                                if (activity != null) {
-                                    io.a10vm.ui.showInstalledAppsDialog(activity) { packages ->
-                                        appState.importApps(id, packages)
-                                    }
-                                }
-                            },
-                        )
-                    }
+                SegmentedColumn(title = "应用与文件") {
+                    item { BaseWidget(title = "导入", icon = AppIcons.Download, description = "导入应用文件到虚拟机",
+                        enabled = VmActions.canImport(runtime), onClick = { navigator.push(Route.VmImport(id)) }) }
+                    item { BaseWidget(title = "导出", description = "从虚拟机导出内容", enabled = false) }
+                    item { BaseWidget(title = "路径映射", description = "虚拟机与实体机路径互通", enabled = false) }
+                }
+                SegmentedColumn(title = "权限") {
                     item {
                         NavigationItemWidget(
                             icon = AppIcons.Permission,

@@ -5,6 +5,7 @@ package io.a10vm.ui.page.miuix.vm
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
@@ -77,6 +78,9 @@ import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.ListPopupColumn
+import top.yukonga.miuix.kmp.basic.PopupPositionProvider
+import top.yukonga.miuix.kmp.window.WindowListPopup
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
@@ -189,12 +193,6 @@ fun MiuixVmManagePage(id: String, useBlur: Boolean) {
     val device = devices.firstOrNull { it.id == id }
     val runtime = runtimes[id] ?: VmRuntime()
 
-    val pickApk = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let { appState.installApk(id, it.toString()) }
-    }
-    val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isNotEmpty()) appState.importFiles(id, uris.map { it.toString() })
-    }
     var showRename by remember { mutableStateOf(false) }
     var confirmStop by remember { mutableStateOf(false) }
     val collection by appState.logCollectionState.collectAsStateWithLifecycle()
@@ -246,6 +244,23 @@ fun MiuixVmManagePage(id: String, useBlur: Boolean) {
         title = device?.name ?: "虚拟机",
         enableBlur = useBlur,
         showBackButton = true,
+        topBarActions = {
+            var menuOpen by remember { mutableStateOf(false) }
+            Box {
+                IconButton(onClick = { menuOpen = true }, holdDownState = menuOpen) {
+                    Icon(AppIcons.MoreVert, contentDescription = "更多")
+                }
+                WindowListPopup(show = menuOpen, alignment = PopupPositionProvider.Align.End,
+                    onDismissRequest = { menuOpen = false }) {
+                    ListPopupColumn {
+                        BasicComponent(title = "当前虚拟机任务队列", onClick = {
+                            menuOpen = false
+                            navigator.push(Route.VmTaskQueue(id))
+                        })
+                    }
+                }
+            }
+        },
     ) {
         // 1. 状态大卡：主页同款解剖（背景大图标 + 标题 + 说明），容器色随状态区分
         item {
@@ -351,31 +366,10 @@ fun MiuixVmManagePage(id: String, useBlur: Boolean) {
         }
 
         miuixSection("应用与文件") {
-            BasicComponent(
-                title = "导入应用到这台虚拟机",
-                summary = "从宿主已装应用里挑几个装进来",
-                enabled = VmActions.canImport(runtime),
-                onClick = {
-                    val activity = context as? android.app.Activity
-                    if (activity != null) {
-                        io.a10vm.ui.showInstalledAppsDialog(activity) { packages ->
-                            appState.importApps(id, packages)
-                        }
-                    }
-                },
-            )
-            BasicComponent(
-                title = "安装 APK",
-                summary = "把宿主上的 APK 装进虚拟机",
-                enabled = VmActions.canImport(runtime),
-                onClick = { pickApk.launch(arrayOf("application/vnd.android.package-archive")) },
-            )
-            BasicComponent(
-                title = "导入图片、视频和文件",
-                summary = "拷进虚拟机共享目录",
-                enabled = VmActions.canImport(runtime),
-                onClick = { pickFiles.launch(arrayOf("*/*")) },
-            )
+            BasicComponent(title = "导入", summary = "导入应用文件到虚拟机", enabled = VmActions.canImport(runtime),
+                onClick = { navigator.push(Route.VmImport(id)) })
+            BasicComponent(title = "导出", summary = "从虚拟机导出内容", enabled = false)
+            BasicComponent(title = "路径映射", summary = "虚拟机与实体机路径互通", enabled = false)
         }
 
         miuixSection("相机、声音与网络") {

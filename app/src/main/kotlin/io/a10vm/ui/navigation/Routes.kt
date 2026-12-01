@@ -63,6 +63,15 @@ sealed interface Route : NavKey {
     @Serializable
     data class VmManage(val id: String) : Route
 
+    @Serializable
+    data class VmTaskQueue(val id: String) : Route
+
+    @Serializable
+    data class VmImport(val id: String) : Route
+
+    @Serializable
+    data class VmAppPicker(val id: String) : Route
+
     /**
      * ROM 版本管理：管理页「运行」分组的第一行进入（`docs/rom-package/14-版本管理/01` §2）。
      *
