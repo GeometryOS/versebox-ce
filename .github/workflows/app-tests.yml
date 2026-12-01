@@ -34,7 +34,7 @@ jobs:
         run: |
           set -euo pipefail
           ./gradlew --no-daemon --console=plain \
-            :log-audit:test :vm-display:test :vm-rom:test \
+            :log-audit:test :vm-display:test :vm-rom:test :guest-file-transfer:test \
             -x :app:stageRomAssets -x :app:verifyRomAssets -PciSkipNativeVerify=true
       - uses: ./.github/actions/test-report
         with:

@@ -212,6 +212,7 @@ dependencies {
     implementation(project(":vm-display"))
     // ROM 契约与版本管理策略库
     implementation(project(":vm-rom"))
+    implementation(project(":guest-file-transfer"))
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)

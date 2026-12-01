@@ -81,6 +81,7 @@ include(":vm-display")
 // 虚拟机 ROM 的契约与版本管理策略库：纯 Kotlin/JVM，不依赖 Android/Compose/第三方库
 // （见 docs/rom-package/14-版本管理/03-业务逻辑与解耦.md）。
 include(":vm-rom")
+include(":guest-file-transfer")
 if (providers.gradleProperty("containerProbe").isPresent) {
     include(":container-probe")
 }
