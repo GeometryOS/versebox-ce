@@ -93,9 +93,10 @@ fun HistoryPage(
     sharedBackdrop: LayerBackdrop? = null,
     title: String,
     outerPadding: PaddingValues,
+    taskQueueVmId: String? = null,
 ) {
     val navigator = LocalNavigator.current
-    val viewModel = rememberHistoryViewModel()
+    val viewModel = rememberHistoryViewModel(taskQueueVmId)
     val state by viewModel.state.collectAsStateWithLifecycle()
     val status = state.status
     val kind = state.kind
@@ -168,6 +169,11 @@ fun HistoryPage(
                 windowInsets = TopAppBarDefaults.windowInsets.add(WindowInsets(left = 12.dp)),
                 title = { Text(text = title) },
                 scrollBehavior = scrollBehavior,
+                navigationIcon = {
+                    if (state.taskQueue) IconButton(onClick = { navigator.pop() }) {
+                        Icon(AppIcons.ArrowBack, contentDescription = "返回")
+                    }
+                },
                 actions = {
                     IconButton(
                         enabled = records.isNotEmpty(),
@@ -182,7 +188,7 @@ fun HistoryPage(
                         GroupedDropdownMenuPopup(
                             expanded = filterMenu,
                             onDismissRequest = { filterMenu = false },
-                            groupSizes = listOf(3),
+                            groupSizes = listOf(if (state.taskQueue) 2 else 3),
                         ) { _, index, shape, dismissItem ->
                             val label = when (index) {
                                 0 -> "结果：" + (status?.label ?: "全部")
@@ -242,7 +248,7 @@ fun HistoryPage(
                 top = paddingValues.calculateTopPadding(),
                 end = paddingValues.calculateEndPadding(layoutDirection) +
                         outerPadding.calculateEndPadding(layoutDirection),
-                bottom = outerPadding.calculateBottomPadding() + 16.dp,
+                bottom = (if (state.taskQueue) paddingValues else outerPadding).calculateBottomPadding() + 16.dp,
             ),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
@@ -303,6 +309,7 @@ fun HistoryPage(
                     }
                     HistoryRecordCard(
                         record = record,
+                        title = if (state.taskQueue) record.headline else record.vmName,
                         shape = shape,
                         highlight = state.focusRecordId == record.id,
                         onHighlightFinished = { viewModel.dispatch(HistoryAction.ConsumeFocus) },
@@ -363,6 +370,7 @@ private class FilterOption(
 @Composable
 private fun HistoryRecordCard(
     record: VmRecord,
+    title: String = record.vmName,
     shape: Shape,
     modifier: Modifier = Modifier, // 接收外部传入的 modifier
     highlight: Boolean = false,
@@ -405,7 +413,7 @@ private fun HistoryRecordCard(
                 ) {
                     Text(
                         modifier = Modifier.weight(1f, fill = false),
-                        text = record.vmName,
+                        text = title,
                         style = MaterialTheme.typography.titleMediumEmphasized,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,

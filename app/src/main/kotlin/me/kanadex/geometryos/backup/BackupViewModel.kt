@@ -160,6 +160,7 @@ internal class BackupViewModel(
                 )
                 _state.update { it.copy(working = false, progress = null, createdBackup = id) }
             } catch (cancel: kotlinx.coroutines.CancellationException) {
+                _state.update { it.copy(working = false, progress = null) }
                 throw cancel
             } catch (failure: Exception) {
                 _state.update { it.copy(working = false, progress = null, error = failure.message ?: "备份失败") }

@@ -53,7 +53,7 @@ class VmRegistry private constructor(context: Context) {
          * **只许 ALTER TABLE 加列，禁止 DROP / 重建**：虚拟机的数据目录不可再生
          * （`docs/display-settings/05-数据库与统一连接.md` §2）。
          */
-        private const val DB_VERSION = 5
+        private const val DB_VERSION = 6
         private const val TABLE = "vm_instance"
         private const val META = "schema_meta"
         private const val PREF_MIGRATED = "migrated_from_prefs"
@@ -115,6 +115,8 @@ class VmRegistry private constructor(context: Context) {
                     boot_at     INTEGER NOT NULL DEFAULT 0,
                     session_started_at INTEGER NOT NULL DEFAULT 0,
                     session_ended_at   INTEGER NOT NULL DEFAULT 0,
+                    task_start INTEGER NOT NULL DEFAULT 0,
+                    task_end INTEGER NOT NULL DEFAULT 0,
                     guest_settings TEXT NOT NULL DEFAULT '{}'
                 )
                 """.trimIndent()
@@ -135,6 +137,10 @@ class VmRegistry private constructor(context: Context) {
                 db.execSQL("ALTER TABLE $TABLE ADD COLUMN boot_at INTEGER NOT NULL DEFAULT 0")
                 db.execSQL("ALTER TABLE $TABLE ADD COLUMN session_started_at INTEGER NOT NULL DEFAULT 0")
                 db.execSQL("ALTER TABLE $TABLE ADD COLUMN session_ended_at INTEGER NOT NULL DEFAULT 0")
+            }
+            if (oldVersion < 6) {
+                db.execSQL("ALTER TABLE $TABLE ADD COLUMN task_start INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE $TABLE ADD COLUMN task_end INTEGER NOT NULL DEFAULT 0")
             }
             if (oldVersion < 5) {
                 db.execSQL("ALTER TABLE $TABLE ADD COLUMN guest_settings TEXT NOT NULL DEFAULT '{}'")
@@ -309,6 +315,30 @@ class VmRegistry private constructor(context: Context) {
         val rows = db().update(TABLE, values, "id=? AND session_started_at>0 AND session_ended_at=0", arrayOf(id))
         if (rows > 0) bumpRevision()
         rows > 0
+    }
+
+    fun taskWindow(id: String): Pair<Long, Long?>? = writeLock.withLock {
+        ensureMigratedLocked()
+        db().query(TABLE, arrayOf("task_start", "task_end"), "id=?", arrayOf(id), null, null, null).use { row ->
+            if (!row.moveToFirst() || row.getLong(0) <= 0L) null
+            else row.getLong(0) to row.getLong(1).takeIf { it > 0L }
+        }
+    }
+
+    fun beginTaskWindow(id: String, at: Long) = writeLock.withLock {
+        ensureMigratedLocked()
+        val changed = db().update(TABLE, ContentValues().apply {
+            put("task_start", at)
+            put("task_end", 0L)
+        }, "id=?", arrayOf(id))
+        if (changed > 0) bumpRevision()
+    }
+
+    fun endTaskWindow(id: String, at: Long = System.currentTimeMillis()) = writeLock.withLock {
+        ensureMigratedLocked()
+        val changed = db().update(TABLE, ContentValues().apply { put("task_end", at) },
+            "id=? AND task_start>0 AND task_end=0", arrayOf(id))
+        if (changed > 0) bumpRevision()
     }
 
     fun delete(id: String): VmDevice? = writeLock.withLock {

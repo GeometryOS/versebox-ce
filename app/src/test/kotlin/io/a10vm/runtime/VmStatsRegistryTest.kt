@@ -51,6 +51,43 @@ class VmStatsRegistryTest {
         assertEquals("未知", duration(start, 0, false, start + 3_661_000))
     }
 
+    @Test fun taskWindowRetainsStoppedCycleAndExcludesOtherInstances() {
+        val context = RuntimeEnvironment.getApplication()
+        val registry = VmRegistry.get(context)
+        val first = registry.create("android15@1.0.0", "", "Builtin", "First VM")
+        val second = registry.create("android15@1.0.0", "", "Builtin", "Second VM")
+        val store = RecordStore.get(context)
+        val kind = io.a10vm.records.RecordKind.IMPORT_FILES
+        val status = io.a10vm.records.RecordStatus.SUCCESS
+        fun record(device: VmDevice, at: Long) = RecordCollector.recordMeta(
+            context, device.id, device.name, device.romId, null, 35, kind, status, at.toString(), startedAt = at,
+        )
+        fun visible() = registry.taskWindow(first.id)?.let { (start, end) ->
+            store.query(RecordFilter(vmId = first.id, kind = kind, status = status, from = start, to = end)).map { it.startedAt }
+        }.orEmpty()
+
+        assertTrue(visible().isEmpty())
+        record(first, 9)
+        registry.beginTaskWindow(first.id, 10)
+        record(first, 10)
+        record(second, 11)
+        record(first, 19)
+        assertEquals(listOf(19L, 10L), visible())
+        registry.endTaskWindow(first.id, 20)
+        record(first, 21)
+        registry.endTaskWindow(first.id, 23)
+        assertEquals(10L to 20L, registry.taskWindow(first.id))
+        assertEquals(listOf(19L, 10L), visible())
+        registry.beginTaskWindow(first.id, 30)
+        assertTrue(visible().isEmpty())
+        record(first, 31)
+        assertEquals(listOf(31L), visible())
+        runBlocking {
+            RecordCollector.awaitOperationArchives(first.id)
+            RecordCollector.awaitOperationArchives(second.id)
+        }
+    }
+
     @Test fun statsSurviveRecordCleanup() {
         val context = RuntimeEnvironment.getApplication()
         val registry = VmRegistry.get(context)

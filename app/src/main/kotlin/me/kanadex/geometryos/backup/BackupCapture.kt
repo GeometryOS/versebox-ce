@@ -43,10 +43,18 @@ internal class BackupCapture(context: Context) {
         includeRom: Boolean,
         publish: (BackupArchive.Progress) -> Unit,
         onStage: (String) -> Unit,
-        checkActive: () -> Unit,
+        checkCaller: () -> Unit,
     ): UUID {
         val record = RecordCollector.beginHostOperation(app, device.id, device.name, device.romId,
             RecordKind.BACKUP_VM, force = true)
+        val cancelled = java.util.concurrent.atomic.AtomicBoolean()
+        val task = record?.let {
+            me.kanadex.geometryos.audit.android.ActiveRecordTasks.register(it) { cancelled.set(true) }
+        }
+        fun checkActive() {
+            checkCaller()
+            if (cancelled.get()) throw CancellationException("备份已中止")
+        }
         fun step(message: String) = RecordCollector.appendOperation(app, record, device, "backup", "step", message)
         step("服务已确认实例停止")
         val repository = RomRepository.get(app)
@@ -129,7 +137,7 @@ internal class BackupCapture(context: Context) {
                     BackupVmSettings(
                         device.name, device.displayMode, selection,
                         me.kanadex.geometryos.shared.vmsettings.GuestSettings.encodeInstanceSettings(device.guestSettings),
-                    ), client, rom, progress, checkActive,
+                    ), client, rom, progress, ::checkActive,
                     derivedLinks(repository, row, rom, root),
                     onOmitted = { omitted ->
                         step("省略运行期端点 " + omitted.runtimeEntries + " 个，派生链接 " + omitted.derivedLinks +
@@ -149,6 +157,7 @@ internal class BackupCapture(context: Context) {
             failure = error
             throw error
         } finally {
+            task?.close()
             val issue = failure
             val status = when {
                 issue is CancellationException -> RecordStatus.CANCELLED

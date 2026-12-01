@@ -977,7 +977,16 @@ public final class FrameworkSession implements AutoCloseable {
      * `GuestInstall` 完全一致，只是把“一个进程里做完”拆成宿主可控的几步，安装结果仍由
      * 客体 `PackageManagerService` 决定。
      */
+    /** Stops the package session at its next command boundary; the caller abandons the session. */
+    public void cancelPackageInstall() {
+        installGate.cancel();
+        installGate.cancelChildren(children);
+    }
+
+    private final PackageInstallGate installGate = new PackageInstallGate();
+
     public String installApks(List<File> apks) throws Exception {
+        installGate.reset();
         if (apks.isEmpty()) throw new IllegalArgumentException("Expected APK files");
         if (!isAlive() || desktopEnvironment == null) throw new IllegalStateException("请先启动 " + runtime.label());
         long total = 0;
@@ -1002,6 +1011,7 @@ public final class FrameworkSession implements AutoCloseable {
         boolean committed = false;
         try {
             for (int i = 0; i < apks.size(); i++) {
+                if (installGate.isCancelled()) throw new InterruptedException("应用安装已中止");
                 File apk = apks.get(i);
                 Map<String, String> write = new HashMap<>(environment);
                 // GuestCommand 从 A10VM_COMMAND_INPUT 读取 install-write 的 stdin。
@@ -1010,6 +1020,7 @@ public final class FrameworkSession implements AutoCloseable {
                         new String[] {"package", "install-write", "-S", Long.toString(apk.length()),
                                 session, i == 0 ? "base.apk" : "split-" + i + ".apk", "-"});
             }
+            if (installGate.isCancelled()) throw new InterruptedException("应用安装已中止");
             runPackageCommand(environment, "install-commit", commitSeconds,
                     new String[] {"package", "install-commit", session});
             committed = true;

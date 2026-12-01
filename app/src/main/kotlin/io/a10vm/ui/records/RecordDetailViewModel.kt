@@ -15,6 +15,7 @@ import io.a10vm.records.RecordExporter
 import io.a10vm.records.RecordKind
 import io.a10vm.records.RecordStatus
 import io.a10vm.records.RecordStore
+import me.kanadex.geometryos.audit.android.ActiveRecordTasks
 import io.a10vm.records.VmRecord
 import io.a10vm.ui.verse.AppState
 import io.a10vm.ui.verse.LocalAppState
@@ -42,13 +43,22 @@ data class RecordDetailState(
     val isLoading: Boolean = true,
     /** 有日志文件才允许分享/导出；只有 manifest 的归档也属于不可分享。 */
     val canExport: Boolean = false,
-)
+    val canTerminate: Boolean = false,
+) {
+    val terminationMessage: String get() = if (record?.kind == RecordKind.LAUNCH) {
+        "将中止启动并关闭这台虚拟机。"
+    } else {
+        "将中止当前任务，已发布的文件会保留。"
+    }
+}
 
 /** 记录详情能发生的全部动作。 */
 sealed interface RecordDetailAction {
     data object Refresh : RecordDetailAction
 
     data object Delete : RecordDetailAction
+
+    data object ForceTerminate : RecordDetailAction
 
     /** 导出到系统文件选择器返回的位置；null 表示用户取消。 */
     data class Export(val uri: Uri?) : RecordDetailAction
@@ -80,6 +90,11 @@ class RecordDetailViewModel(
         refresh()
         scope.launch { store.changes.collect { refresh() } }
         scope.launch {
+            ActiveRecordTasks.cancellable.collect {
+                _state.update { state -> state.copy(canTerminate = canTerminate(state.record)) }
+            }
+        }
+        scope.launch {
             RecordCollector.operationChanges.collect { changedId ->
                 if (changedId != id) return@collect
                 val record = state.value.record ?: return@collect
@@ -97,6 +112,7 @@ class RecordDetailViewModel(
         when (action) {
             RecordDetailAction.Refresh -> refresh()
             RecordDetailAction.Delete -> delete()
+            RecordDetailAction.ForceTerminate -> forceTerminate()
             is RecordDetailAction.Export -> export(action.uri)
             RecordDetailAction.Share -> share()
         }
@@ -134,6 +150,7 @@ class RecordDetailViewModel(
                 _state.update {
                     it.copy(
                         record = snapshot.record,
+                        canTerminate = canTerminate(snapshot.record),
                         milestones = snapshot.milestones,
                         entries = snapshot.entries,
                         keyEntries = snapshot.keyEntries,
@@ -154,6 +171,15 @@ class RecordDetailViewModel(
         val evidence: RecordEvidence,
         val canExport: Boolean,
     )
+
+    private fun canTerminate(record: VmRecord?): Boolean =
+        record != null && record.status == RecordStatus.RUNNING && record.id in ActiveRecordTasks.cancellable.value
+
+    private fun forceTerminate() {
+        val record = _state.value.record ?: return
+        if (!canTerminate(record)) return
+        ActiveRecordTasks.terminate(record.id)
+    }
 
     private fun delete() {
         val record = _state.value.record ?: return

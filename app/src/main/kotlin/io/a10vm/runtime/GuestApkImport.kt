@@ -37,6 +37,7 @@ internal class GuestApkImport(private val context: Context) {
         // A10VM_STATE_ROOT 之下的宿主路径，放到 filesDir 根上多开时客体读不到。
         val directory = session.importsDirectory()
         for ((index, name) in names.withIndex()) {
+            if (Thread.currentThread().isInterrupted) throw InterruptedException("应用导入已中止")
             var label = name
             val temporary = java.nio.file.Files.createTempDirectory(directory.toPath(), "app-").toFile()
             try {
@@ -85,7 +86,15 @@ internal class GuestApkImport(private val context: Context) {
             @Suppress("DEPRECATION")
             val info = context.packageManager.getPackageArchiveInfo(apk.path, 0)
             requireNotNull(info) { "请选择完整 APK 文件" }
-            val output = session.installApk(apk)
+            val output = try {
+                session.installApk(apk)
+            } catch (failure: Exception) {
+                val text = failure.message.orEmpty()
+                val reason = Regex("Failure \\[([^]]+)]").find(text)?.groupValues?.get(1)
+                    ?: text.lineSequence().lastOrNull { it.isNotBlank() }?.take(200)
+                    ?: "安装失败"
+                throw IllegalStateException("安装失败：$reason", failure)
+            }
             return "${info.packageName} 已安装到 $deviceName（${rom.name}），进入桌面应用抽屉即可打开。\n$output"
         } finally {
             apk.delete()

@@ -90,6 +90,18 @@ class VmService : Service() {
             return result.await()
         }
 
+        internal suspend fun importDraft(id: String, draft: me.kanadex.geometryos.transfer.ImportDraft) {
+            withContext(Dispatchers.Main.immediate) {
+                val service = checkNotNull(activeService) { "虚拟机服务尚未连接" }
+                val instance = checkNotNull(service.instances[id]) { "虚拟机尚未加载" }
+                val session = checkNotNull(instance.session?.takeIf { it.alive && instance.state == "RUNNING" }) {
+                    "请先启动虚拟机"
+                }
+                check(!instance.stopRequested.get() && !instance.deleted) { "虚拟机正在关闭" }
+                service.enqueueTransfers(instance, session, draft.plan())
+            }
+        }
+
         fun window(device: String): NativeWindow? = windows[device]
     }
 
@@ -199,6 +211,10 @@ class VmService : Service() {
         val busy = AtomicBoolean()
         @Volatile var capturing = false
         val stopRequested = AtomicBoolean()
+        val taskControl = Any()
+        @Volatile var terminateRequested = false
+        var finishingTask = false
+        @Volatile var activeWorker: Thread? = null
 
         /** 强制停止只排一次（重复点停止不会叠加多个看门狗）。 */
         val forceStopScheduled = AtomicBoolean()
@@ -238,7 +254,16 @@ class VmService : Service() {
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL, "Android 虚拟机", NotificationManager.IMPORTANCE_LOW),
         )
-        diagnostics.execute { registry.list().forEach { instance(it) } }
+        diagnostics.execute {
+            registry.list().forEach { device ->
+                val taskRegistry = VmRegistry.get(this)
+                if (taskRegistry.taskWindow(device.id)?.second == null) {
+                    runCatching { taskRegistry.endTaskWindow(device.id) }
+                        .onFailure { Log.w(TAG, "恢复启动任务周期失败", it) }
+                }
+                instance(device)
+            }
+        }
         watcher.scheduleWithFixedDelay({ tick() }, 250, 250, TimeUnit.MILLISECONDS)
         thread(name = "a10vm-trash") { cleanTrash() }
         // 唯一自动清理入口（docs/log-audit/04 §5）：服务一起来就在审计线程上做一次体检。
@@ -334,6 +359,119 @@ class VmService : Service() {
         }
     }
 
+    private fun enqueueTransfers(
+        inst: Instance,
+        session: NativeGraphicsSession,
+        plan: List<me.kanadex.geometryos.transfer.ImportDraft.Task>,
+    ) {
+        val device = inst.device
+        inst.worker.execute {
+            val records = plan.map { task ->
+                val kind = when (task.category) {
+                    me.kanadex.geometryos.transfer.ImportDraft.Category.Application -> RecordKind.IMPORT_APPS
+                    me.kanadex.geometryos.transfer.ImportDraft.Category.Package -> RecordKind.INSTALL_APK
+                    me.kanadex.geometryos.transfer.ImportDraft.Category.File -> RecordKind.IMPORT_FILES
+                }
+                val id = RecordCollector.beginHostOperation(this, device.id, device.name, device.romId, kind, session.rom, force = true)
+                val execution = TransferExecution()
+                val guestInstall = task.category != me.kanadex.geometryos.transfer.ImportDraft.Category.File
+                val control = id?.let {
+                    me.kanadex.geometryos.audit.android.ActiveRecordTasks.register(it) {
+                        execution.cancel()
+                        if (guestInstall) session.cancelGuestInstall()
+                    }
+                }
+                Triple(task, id, execution to control)
+            }
+            records.forEach { (task, id, handles) ->
+                val (execution, control) = handles
+                val action = task.category
+                val label = task.label
+                var status = RecordStatus.SUCCESS
+                var detail = ""
+                var issue: Exception? = null
+                try {
+                    checkNotNull(id) { "无法登记导入操作" }
+                    execution.start()
+                    check(inst.session === session && session.alive && !inst.stopRequested.get()) { "虚拟机会话已结束" }
+                    RecordCollector.appendOperation(this, id, device, "transfer", "started", label)
+                    val payload = org.json.JSONArray(task.sources.map { it.key })
+                    detail = when (action) {
+                        me.kanadex.geometryos.transfer.ImportDraft.Category.Application -> {
+                            val result = GuestApkImport(this).importInstalled(payload, session, inst.name) { progress ->
+                                RecordCollector.appendOperation(this, id, device, "transfer", "installing", progress)
+                            }
+                            check(result.failure == null) { result.failure.orEmpty() }
+                            "成功导入「" + label + "」"
+                        }
+                        me.kanadex.geometryos.transfer.ImportDraft.Category.Package -> {
+                            GuestApkImport(this).install(android.net.Uri.parse(task.sources.single().key), session, inst.name)
+                            "成功安装 " + label
+                        }
+                        me.kanadex.geometryos.transfer.ImportDraft.Category.File -> {
+                            val result = GuestFileImport(this).importFiles(payload, session, inst.name) { event, message ->
+                                RecordCollector.appendOperation(this, id, device, "transfer", event, message)
+                            }
+                            "成功导入 " + label + "\n" + result
+                        }
+                    }
+                } catch (failure: Exception) {
+                    issue = failure
+                } finally {
+                    val outcome = me.kanadex.geometryos.transfer.TransferOutcome.of(
+                        label, execution.finish(), issue?.message, detail,
+                    )
+                    status = when (outcome.status) {
+                        me.kanadex.geometryos.transfer.TransferOutcome.Status.SUCCESS -> RecordStatus.SUCCESS
+                        me.kanadex.geometryos.transfer.TransferOutcome.Status.FAILED -> RecordStatus.FAILED
+                        me.kanadex.geometryos.transfer.TransferOutcome.Status.CANCELLED -> RecordStatus.CANCELLED
+                    }
+                    detail = outcome.detail
+                    control?.close()
+                    Thread.interrupted()
+                    RecordCollector.finishHostOperation(this, id, status, detail, issue)
+                }
+            }
+        }
+    }
+
+    private class TransferExecution {
+        private var worker: Thread? = null
+        private var cancelled = false
+        private var finished = false
+
+        @Synchronized fun start() {
+            if (cancelled) throw InterruptedException("任务已中止")
+            worker = Thread.currentThread()
+        }
+
+        @Synchronized fun cancel() {
+            if (finished) return
+            cancelled = true
+            worker?.interrupt()
+        }
+
+        @Synchronized fun finish(): Boolean {
+            worker = null
+            finished = true
+            return cancelled
+        }
+    }
+
+    private fun forceTerminate(inst: Instance, recordId: Long) {
+        synchronized(inst.taskControl) {
+            if (inst.recordId != recordId || inst.finishingTask || inst.terminateRequested ||
+                inst.recordKind == RecordKind.DELETE) return
+            inst.terminateRequested = true
+            if (inst.recordKind == RecordKind.LAUNCH) {
+                inst.stopRequested.set(true)
+                inst.session?.requestCancel()
+            }
+            inst.activeWorker?.interrupt()
+        }
+        publish(inst)
+    }
+
     private fun sessionOf(inst: Instance, device: VmDevice, stopping: Boolean): NativeGraphicsSession {
         val current = inst.resolveRom(device)
         val existing = inst.session
@@ -416,6 +554,7 @@ class VmService : Service() {
 
     private fun handleCommand(command: Intent, action: String, inst: Instance, device: VmDevice): Int {
         if (inst.deleted || inst.capturing) return START_NOT_STICKY
+        val transfer = action == INSTALL_APK || action == IMPORT_APPS || action == IMPORT_FILES
         if (action == START && inst.session?.alive == true && !inst.busy.get()) {
             publish(inst)
             return START_NOT_STICKY
@@ -431,7 +570,16 @@ class VmService : Service() {
         //
         // 这里是入口链（用户点启动时的一次性调用），可以碰文件系统；
         // tick 线程上的 Instance.init 绝不许做同样的判断（会把画面进度卡出抖动）。
-        val selectedRom = if (action == DELETE) inst.romSnapshot else inst.resolveRom(device)
+        val transferSession = if (transfer) inst.session?.takeIf { it.alive } else null
+        if (transfer && (transferSession == null || inst.stopRequested.get())) {
+            stopForegroundIfIdle()
+            return START_NOT_STICKY
+        }
+        val selectedRom = when {
+            transferSession != null -> transferSession.rom
+            action == DELETE -> inst.romSnapshot
+            else -> inst.resolveRom(device)
+        }
         if (action != DELETE && selectedRom == null && !inst.canRepairRom(device) &&
             !(action == STOP && inst.session != null)
         ) {
@@ -470,7 +618,7 @@ class VmService : Service() {
             return START_NOT_STICKY
         }
         if (action == STOP) inst.stopRequested.set(false)
-        update(inst, "BUSY", when (action) {
+        val operationStart = when (action) {
             // rom 为 null 还能走到这里，说明上面「包真不在了」的拒绝分支没触发：
             // 原始包还在，只是还没解包（内置包首次使用 / 解包体被系统清掉）。
             // 这句是给用户看的准确文案；真正的解包在 worker 里的 ensureRomUsable()。
@@ -484,30 +632,43 @@ class VmService : Service() {
             IMPORT_FILES -> "正在导入文件并更新 ${inst.name} 的图库…"
             DELETE -> "正在删除 ${inst.name}…"
             else -> "正在处理原生显示操作。"
-        })
+        }
+        if (!transfer) update(inst, "BUSY", operationStart) else publish(inst)
         val recordKind = recordKindOf(action.orEmpty())
         inst.recordKind = recordKind
-        if (action == START) beginAuditSession(inst)
-        inst.recordId = RecordCollector.begin(this, device, selectedRom, recordKind)
+        if (action == START) {
+            runCatching { VmRegistry.get(this).beginTaskWindow(inst.id, System.currentTimeMillis()) }
+                .onFailure { Log.w(TAG, "记录任务周期起点失败", it) }
+            beginAuditSession(inst)
+        }
+        synchronized(inst.taskControl) {
+            inst.finishingTask = false
+            inst.recordId = RecordCollector.begin(this, device, selectedRom, recordKind)
+        }
+        val task = inst.recordId?.takeUnless { recordKind == RecordKind.DELETE }?.let { id ->
+            me.kanadex.geometryos.audit.android.ActiveRecordTasks.register(id) { forceTerminate(inst, id) }
+        }
         inst.worker.execute {
-            val background = action in setOf(INSTALL_APK, IMPORT_APPS, IMPORT_FILES)
-            Process.setThreadPriority(if (background) Process.THREAD_PRIORITY_BACKGROUND else Process.THREAD_PRIORITY_DEFAULT)
+            inst.activeWorker = Thread.currentThread()
+            Process.setThreadPriority(if (transfer) Process.THREAD_PRIORITY_BACKGROUND else Process.THREAD_PRIORITY_DEFAULT)
+            var transferDetail = operationStart
             // 本次操作的真实失败原因（没有失败 = null）。
             // 记录状态必须看它，不能看 inst.state：状态是"界面上的"，结果才是"做没做成"。
             var operationFailure: String? = null
             try {
+                if (inst.terminateRequested) throw SessionCancelled()
                 if (action == DELETE) {
                     delete(inst)
                     return@execute
                 }
                 val operationDevice = if (action == START) device else registry.find(inst.id) ?: device
-                if (action != STOP) {
+                if (action != STOP && !transfer) {
                     RecordCollector.appendOperation(this, inst.recordId, operationDevice, "integrity", "check_started", "检查所选ROM解包体")
                     inst.ensureRomUsable(operationDevice)
                     kotlinx.coroutines.runBlocking { RecordCollector.awaitOperationArchives("rom") }
                     RecordCollector.appendOperation(this, inst.recordId, operationDevice, "integrity", "check_completed", "ROM解包体完整，可以继续准备实例")
                 }
-                val session = sessionOf(inst, operationDevice, stopping = action == STOP)
+                val session = transferSession ?: sessionOf(inst, operationDevice, stopping = action == STOP)
                 when (action) {
                     INSPECT -> update(inst, if (session.alive) "RUNNING" else "IDLE", session.inspect())
                     CHECK_DESKTOP -> update(inst, "IDLE", session.checkDesktop())
@@ -544,12 +705,12 @@ class VmService : Service() {
                         require(session.alive) { "请先启动 ${inst.name}" }
                         val uri = android.net.Uri.parse(requireNotNull(command.getStringExtra("uri")))
                         try {
-                            update(inst, "RUNNING", GuestApkImport(this).install(uri, session, inst.name))
+                            transferDetail = GuestApkImport(this).install(uri, session, inst.name)
                         } catch (failure: Exception) {
                             val reason = "APK 安装失败：${failure.message}"
                             RecordCollector.appendOperation(this, inst.recordId, operationDevice, "install_apk", "exception", reason, failure)
                             operationFailure = reason
-                            update(inst, "RUNNING", reason)
+                            transferDetail = reason
                         }
                     }
                     IMPORT_APPS -> {
@@ -557,15 +718,15 @@ class VmService : Service() {
                         try {
                             val packages = payloadList(command.getStringExtra("uri"))
                             val outcome = GuestApkImport(this).importInstalled(packages, session, inst.name) { progress ->
-                                update(inst, "BUSY", progress)
+                                RecordCollector.appendOperation(this, inst.recordId, operationDevice, "import_apps", "installing", progress)
                             }
                             operationFailure = outcome.failure
-                            update(inst, "RUNNING", outcome.text)
+                            transferDetail = outcome.text
                         } catch (failure: Exception) {
                             val reason = "应用导入失败：${failure.message}"
                             RecordCollector.appendOperation(this, inst.recordId, operationDevice, "import_apps", "exception", reason, failure)
                             operationFailure = reason
-                            update(inst, "RUNNING", reason)
+                            transferDetail = reason
                         }
                     }
                     IMPORT_FILES -> {
@@ -576,12 +737,12 @@ class VmService : Service() {
                             val result = GuestFileImport(this).importFiles(uris, session, inst.name) { event, message ->
                                 RecordCollector.appendOperation(this, importRecord, operationDevice, "import_files", event, message)
                             }
-                            update(inst, "RUNNING", result)
+                            transferDetail = result
                         } catch (failure: Exception) {
                             val reason = "文件导入失败：${failure.message}"
                             RecordCollector.appendOperation(this, inst.recordId, operationDevice, "import_files", "exception", reason, failure)
                             operationFailure = reason
-                            update(inst, "RUNNING", reason)
+                            transferDetail = reason
                         }
                     }
                 }
@@ -593,7 +754,8 @@ class VmService : Service() {
                 update(inst, "IDLE", "${inst.name} 已取消。")
             } catch (failure: Exception) {
                 RecordCollector.appendOperation(this, inst.recordId, inst.device, "operation", "exception", failure.message ?: "操作失败", failure)
-                failed(inst, failure, "操作失败")
+                if (!inst.terminateRequested && !transfer) failed(inst, failure, "操作失败")
+                else operationFailure = failure.message ?: "操作失败"
             } catch (failure: LinkageError) {
                 RecordCollector.appendOperation(this, inst.recordId, inst.device, "operation", "exception", failure.message ?: "原生组件装载失败", failure)
                 failed(inst, failure, "原生组件装载失败")
@@ -601,8 +763,17 @@ class VmService : Service() {
             finally {
                 // 这次操作到底做成了没有：记录中心用它决定 SUCCESS / FAILED，
                 // 不再靠 inst.state 反推（本轮真机就是"0/2 个应用导入成功"被记成 SUCCESS）。
+                task?.close()
                 val operationError = operationFailure
                 Process.setThreadPriority(Process.THREAD_PRIORITY_DEFAULT)
+                val cancelled = synchronized(inst.taskControl) {
+                    inst.finishingTask = true
+                    inst.activeWorker = null
+                    inst.terminateRequested
+                }
+                Thread.interrupted()
+                val close = cancelled && action == START
+                val closeFailure = if (close) runCatching { inst.session?.close() }.exceptionOrNull() else null
                 // 记录收口：先于状态清理做，此时 detail/state 还是本次操作的真实结果。
                 // 归档是 IO 重活，在这个专用 worker 线程上同步等它做完是对的：
                 // 状态一改，UI 就可能立刻点开详情，那时归档必须已经落盘。
@@ -613,22 +784,39 @@ class VmService : Service() {
                         inst.device,
                         inst.recordKind,
                         when {
+                            closeFailure != null -> RecordStatus.FAILED
+                            cancelled -> RecordStatus.CANCELLED
                             inst.deleted -> RecordStatus.SUCCESS
                             inst.state == "ERROR" -> RecordStatus.FAILED
                             operationError != null -> RecordStatus.FAILED
                             else -> RecordStatus.SUCCESS
                         },
                         // FAILED 记录会取 detail 的第一行当 failure：先把真实原因放最前面。
-                        if (operationError != null && inst.state != "ERROR") "$operationError\n${inst.detail}"
-                        else inst.detail,
+                        when {
+                            closeFailure != null -> "强制关闭失败：" + (closeFailure.cause?.message ?: closeFailure.message)
+                            close -> "启动已中止，虚拟机已关闭"
+                            cancelled -> "任务已中止"
+                            else -> operationError ?: if (transfer) transferDetail else inst.detail
+                        },
                         inst.auditSession ?: SessionId.Legacy,
                     )
                 }
                 inst.recordId = null
+                if (close && closeFailure == null) {
+                    inst.session = null
+                    windows.remove(inst.id)
+                    inst.window = null
+                    inst.runningSince = 0L
+                    finishRuntimeStats(inst.id)
+                    endAuditSession(inst)
+                    update(inst, "IDLE", inst.name + " 的任务已强制终止，虚拟机已关闭。")
+                    inst.stopRequested.set(false)
+                }
+                inst.terminateRequested = false
                 if (inst.deleted) AuditBootstrap.forgetVm(this, inst.id)
                 // 非 STOP 的收尾（崩溃、进程退出）也要补结束时间；重复调用不覆盖。
                 if (inst.session?.alive != true && inst.runningSince > 0L) finishRuntimeStats(inst.id)
-                if (action == STOP) endAuditSession(inst)
+                if (action == STOP || (action == START && inst.session?.alive != true)) endAuditSession(inst)
                 inst.busy.set(false)
                 if (action != STOP && inst.stopRequested.getAndSet(false) && !inst.deleted) {
                     main.post {
@@ -988,6 +1176,8 @@ class VmService : Service() {
 
     /** 会话结束（停止或崩溃）：收尾台账，然后按会话组做一次维护。 */
     private fun endAuditSession(inst: Instance) {
+        runCatching { VmRegistry.get(this).endTaskWindow(inst.id) }
+            .onFailure { Log.w(TAG, "记录任务周期终点失败", it) }
         val session = inst.auditSession ?: return
         inst.auditSession = null
         val layout = runCatching { AuditIndex.layout(this, inst.device) }.getOrNull() ?: return

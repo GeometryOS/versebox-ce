@@ -88,17 +88,23 @@ fun MiuixRecordDetailPage(id: Long, useBlur: Boolean) {
     val safeInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal).asPaddingValues()
 
     var deleteConfirm by remember { mutableStateOf(false) }
+    var terminateConfirm by remember { mutableStateOf(false) }
 
     // 导出交给系统文件选择器；选完把 uri 还给 ViewModel 落盘。
     val exportLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/zip"),
     ) { uri -> viewModel.dispatch(RecordDetailAction.Export(uri)) }
 
+    MiuixConfirmDialog(show = terminateConfirm, title = "强制终止任务？", message = state.terminationMessage, confirmText = "终止", onConfirm = { terminateConfirm = false; viewModel.dispatch(RecordDetailAction.ForceTerminate) }, onDismissRequest = { terminateConfirm = false })
+
     MiuixSettingsScaffold(
         title = "记录详情",
         enableBlur = useBlur,
         showBackButton = true,
         topBarActions = {
+            IconButton(onClick = { terminateConfirm = true }, enabled = state.canTerminate) {
+                Icon(imageVector = AppIcons.Stop, contentDescription = "强制终止", tint = if (state.canTerminate) MiuixTheme.colorScheme.onSurface else MiuixTheme.colorScheme.disabledOnSurface)
+            }
             IconButton(onClick = { deleteConfirm = true }) {
                 Icon(imageVector = AppMiuixIcons.Delete, contentDescription = "删除")
             }

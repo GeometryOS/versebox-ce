@@ -33,6 +33,7 @@ data class HistoryState(
     val status: RecordStatus? = null,
     val kind: RecordKind? = null,
     val vmId: String? = null,
+    val taskQueue: Boolean = false,
     val records: List<VmRecord> = emptyList(),
     /** 筛选菜单要用的虚拟机清单，同样由 ViewModel 提供，页面自己不去读 AppState。 */
     val devices: List<VmDevice> = emptyList(),
@@ -80,10 +81,12 @@ class HistoryViewModel(
     context: Context,
     private val appState: AppState,
     private val scope: CoroutineScope,
+    private val taskQueueVmId: String? = null,
 ) {
     private val store = RecordStore.get(context)
+    private val registry = io.a10vm.runtime.VmRegistry.get(context)
 
-    private val _state = MutableStateFlow(HistoryState())
+    private val _state = MutableStateFlow(HistoryState(vmId = taskQueueVmId, taskQueue = taskQueueVmId != null))
     val state: StateFlow<HistoryState> = _state.asStateFlow()
 
     /** 当前正在跑的查询；筛选连续变化时先取消上一次，避免旧结果盖新结果。 */
@@ -94,6 +97,7 @@ class HistoryViewModel(
 
     init {
         refresh()
+        if (taskQueueVmId != null) scope.launch { registry.revision.collect { refresh() } }
         scope.launch { store.changes.collect { refresh() } }
         scope.launch {
             appState.devices.collect { list -> _state.update { it.copy(devices = list) } }
@@ -102,7 +106,7 @@ class HistoryViewModel(
             appState.auditState.collect { audit -> _state.update { it.copy(audit = audit) } }
         }
         // 定位请求来自别处（第一屏 / 异常弹窗 / 虚拟机管理页），所以监听而不是由页面传参。
-        scope.launch {
+        if (taskQueueVmId == null) scope.launch {
             snapshotFlow { appState.recordFocus }.collect { focus ->
                 if (focus != null) applyFocus(focus)
             }
@@ -122,8 +126,10 @@ class HistoryViewModel(
             }
 
             is HistoryAction.SetVm -> {
-                _state.update { it.copy(vmId = action.vmId) }
-                refresh()
+                if (taskQueueVmId == null) {
+                    _state.update { it.copy(vmId = action.vmId) }
+                    refresh()
+                }
             }
 
             is HistoryAction.Delete -> {
@@ -177,11 +183,15 @@ class HistoryViewModel(
         loadJob = scope.launch {
             val records = withContext(Dispatchers.IO) {
                 runCatching {
+                    val window = taskQueueVmId?.let(registry::taskWindow)
+                    if (taskQueueVmId != null && window == null) return@runCatching emptyList()
                     store.query(
                         RecordFilter(
-                            vmId = snapshot.vmId,
+                            vmId = taskQueueVmId ?: snapshot.vmId,
                             kind = snapshot.kind,
                             status = snapshot.status,
+                            from = window?.first,
+                            to = window?.second,
                         ),
                     )
                 }.getOrElse { emptyList() }
@@ -193,9 +203,9 @@ class HistoryViewModel(
 }
 
 @Composable
-fun rememberHistoryViewModel(): HistoryViewModel {
+fun rememberHistoryViewModel(taskQueueVmId: String? = null): HistoryViewModel {
     val context = LocalContext.current
     val appState = LocalAppState.current
     val scope = rememberCoroutineScope()
-    return remember(context, appState, scope) { HistoryViewModel(context, appState, scope) }
+    return remember(context, appState, scope, taskQueueVmId) { HistoryViewModel(context, appState, scope, taskQueueVmId) }
 }

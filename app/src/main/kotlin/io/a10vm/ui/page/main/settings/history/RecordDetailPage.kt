@@ -65,6 +65,7 @@ fun RecordDetailPage(id: Long, useBlur: Boolean) {
     val message = state.message
 
     var deleteConfirm by remember { mutableStateOf(false) }
+    var terminateConfirm by remember { mutableStateOf(false) }
 
     val exportLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/zip"),
@@ -91,6 +92,9 @@ fun RecordDetailPage(id: Long, useBlur: Boolean) {
                     }
                 },
                 actions = {
+                    IconButton(enabled = state.canTerminate, onClick = { terminateConfirm = true }) {
+                        Icon(AppIcons.Stop, contentDescription = "强制终止")
+                    }
                     IconButton(onClick = { deleteConfirm = true }) {
                         Icon(AppIcons.Delete, contentDescription = "删除")
                     }
@@ -309,6 +313,16 @@ fun RecordDetailPage(id: Long, useBlur: Boolean) {
                 }
             }
         }
+    }
+
+    if (terminateConfirm) {
+        AlertDialog(
+            onDismissRequest = { terminateConfirm = false },
+            title = { Text("强制终止任务？") },
+            text = { Text(state.terminationMessage) },
+            confirmButton = { TextButton(onClick = { terminateConfirm = false; viewModel.dispatch(RecordDetailAction.ForceTerminate) }) { Text("终止") } },
+            dismissButton = { TextButton(onClick = { terminateConfirm = false }) { Text("取消") } },
+        )
     }
 
     // M3 的 AlertDialog 没有 show 参数：必须自己守住开关，否则一进页面就弹。

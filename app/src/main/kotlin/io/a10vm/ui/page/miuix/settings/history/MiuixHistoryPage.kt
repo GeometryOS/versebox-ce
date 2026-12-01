@@ -75,9 +75,10 @@ fun MiuixHistoryPage(
     enableBlur: Boolean,
     title: String,
     outerPadding: PaddingValues,
+    taskQueueVmId: String? = null,
 ) {
     val navigator = LocalNavigator.current
-    val viewModel = rememberHistoryViewModel()
+    val viewModel = rememberHistoryViewModel(taskQueueVmId)
     val state by viewModel.state.collectAsStateWithLifecycle()
     val devices = state.devices
 
@@ -112,6 +113,7 @@ fun MiuixHistoryPage(
         title = title,
         enableBlur = enableBlur,
         outerPadding = outerPadding,
+        showBackButton = state.taskQueue,
         listState = listState,
         snackbarHost = { SnackbarHost(state = snackbarHostState) },
         topBarActions = {
@@ -148,7 +150,7 @@ fun MiuixHistoryPage(
                                 kindPopup = true
                             },
                         )
-                        MenuRow(
+                        if (!state.taskQueue) MenuRow(
                             label = "虚拟机",
                             summary = devices.firstOrNull { it.id == state.vmId }?.name ?: "全部虚拟机",
                             isLast = true,
@@ -262,6 +264,7 @@ fun MiuixHistoryPage(
             items(records, key = { it.id }) { record ->
                 HistoryRecordCard(
                     record = record,
+                    title = if (state.taskQueue) record.headline else record.vmName,
                     highlight = state.focusRecordId == record.id,
                     onHighlightFinished = { viewModel.dispatch(HistoryAction.ConsumeFocus) },
                     onClick = { navigator.push(Route.RecordDetail(record.id)) },
@@ -399,6 +402,7 @@ private fun MenuRowShell(
 @Composable
 private fun HistoryRecordCard(
     record: VmRecord,
+    title: String = record.vmName,
     highlight: Boolean = false,
     onHighlightFinished: () -> Unit = {},
     onClick: () -> Unit,
@@ -436,7 +440,7 @@ private fun HistoryRecordCard(
             ) {
                 Text(
                     modifier = Modifier.weight(1f, fill = false),
-                    text = record.vmName,
+                    text = title,
                     fontSize = MiuixTheme.textStyles.headline1.fontSize,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
