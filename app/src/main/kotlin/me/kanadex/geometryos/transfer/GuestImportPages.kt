@@ -8,8 +8,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.*
+import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
@@ -32,8 +34,14 @@ import io.a10vm.ui.page.miuix.widgets.MiuixConfirmDialog
 import io.a10vm.ui.page.miuix.widgets.MiuixPageLoading
 import io.a10vm.ui.page.miuix.widgets.MiuixSettingsScaffold
 import io.a10vm.ui.page.miuix.widgets.miuixCardInset
+import io.a10vm.ui.page.miuix.widgets.MiuixListMetrics
 import io.a10vm.ui.page.miuix.widgets.miuixSection
 import io.a10vm.ui.theme.getMaterial3AppBarColor
+import io.a10vm.ui.theme.bottomShape
+import io.a10vm.ui.theme.middleShape
+import io.a10vm.ui.theme.singleShape
+import io.a10vm.ui.theme.topShape
+import top.yukonga.miuix.kmp.blur.layerBackdrop
 import io.a10vm.ui.theme.rememberMaterial3BlurBackdrop
 import io.a10vm.ui.theme.verseBoxMaterial3BlurEffect
 import kotlinx.coroutines.CoroutineScope
@@ -258,7 +266,7 @@ private fun appRows(
             if (miuix) BasicComponent(title = "没有匹配的应用") else Text("没有匹配的应用", Modifier.padding(16.dp))
         }
     } else {
-        items(state.visible, key = { it.source.key }) { row ->
+        itemsIndexed(state.visible, key = { _, row -> row.source.key }) { index, row ->
             val checked by remember(row.source.key) { derivedStateOf { row.source.key in state.selectedKeys } }
             if (miuix) Card(
                 modifier = Modifier.miuixCardInset(),
@@ -277,19 +285,33 @@ private fun appRows(
                         if (checked) MiuixIcon(AppMiuixIcons.Ok, "已选择", tint = MiuixTheme.colorScheme.primary)
                     },
                 )
-            } else ListItem(
-                modifier = Modifier.animateItem().clickable { state.toggle(row) },
-                leadingContent = { AppIcon(row.source.key, 40) },
-                headlineContent = {
-                    Text(row.source.label,
-                        color = if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
-                },
-                supportingContent = { Text(row.source.key) },
-                trailingContent = {
-                    if (checked) Icon(AppIcons.Check, "已选择", tint = MaterialTheme.colorScheme.primary)
-                },
-                colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceBright),
-            )
+            } else {
+                val shape = when {
+                    state.visible.size == 1 -> singleShape
+                    index == 0 -> topShape
+                    index == state.visible.lastIndex -> bottomShape
+                    else -> middleShape
+                }
+                Card(
+                    onClick = { state.toggle(row) },
+                    modifier = Modifier.animateItem(),
+                    shape = shape,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceBright),
+                ) {
+                    ListItem(
+                        leadingContent = { AppIcon(row.source.key, 40) },
+                        headlineContent = {
+                            Text(row.source.label,
+                                color = if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+                        },
+                        supportingContent = { Text(row.source.key) },
+                        trailingContent = {
+                            if (checked) Icon(AppIcons.Check, "已选择", tint = MaterialTheme.colorScheme.primary)
+                        },
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    )
+                }
+            }
         }
     }
 }
@@ -326,6 +348,7 @@ private fun MaterialAppPicker(
             Column {
                 LargeFlexibleTopAppBar(
                     modifier = Modifier.verseBoxMaterial3BlurEffect(backdrop),
+                    windowInsets = TopAppBarDefaults.windowInsets.add(WindowInsets(left = 12.dp)),
                     title = { Text(PickerTitle) }, scrollBehavior = scroll,
                     navigationIcon = { IconButton(onClick = back) { Icon(AppIcons.ArrowBack, "返回") } },
                     actions = {
@@ -362,12 +385,18 @@ private fun MaterialAppPicker(
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = backdrop.getMaterial3AppBarColor(),
+                        titleContentColor = MaterialTheme.colorScheme.onBackground,
                         scrolledContainerColor = backdrop.getMaterial3AppBarColor(),
                     ),
                 )
                 VmSearchBarHost(state.query, state::updateQuery, expanded, onExpanded, Modifier.fillMaxWidth()) { bottom ->
-                    LazyColumn(state = searchState, modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp + bottom), content = content)
+                    LazyColumn(
+                        state = searchState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp + bottom),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        content = content,
+                    )
                 }
             }
         },
@@ -378,12 +407,20 @@ private fun MaterialAppPicker(
             )
         },
     ) { padding ->
-        LazyColumn(state = listState, modifier = Modifier.fillMaxSize(),
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .then(backdrop?.let { Modifier.layerBackdrop(it) } ?: Modifier),
             contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
                 top = padding.calculateTopPadding(),
                 bottom = padding.calculateBottomPadding() + 96.dp,
             ),
-            content = content)
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            content = content,
+        )
     }
 }
 
@@ -429,8 +466,13 @@ private fun MiuixAppPicker(
         MiuixVmSearchSurface(search, onSearch) {
             val listState = rememberLazyListState()
             LaunchedEffect(state.query) { listState.scrollToItem(0) }
-            LazyColumn(state = listState, modifier = Modifier.fillMaxSize().imePadding(),
-                contentPadding = PaddingValues(bottom = 16.dp), content = content)
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize().imePadding(),
+                contentPadding = PaddingValues(top = MiuixListMetrics.SectionGap, bottom = 16.dp + MiuixListMetrics.SectionGap),
+                verticalArrangement = Arrangement.spacedBy(MiuixListMetrics.SectionGap),
+                content = content,
+            )
         }
     }
 }

@@ -39,6 +39,7 @@ import io.a10vm.ui.page.main.widget.setting.RadioButtonWidget
 import io.a10vm.ui.page.main.widget.setting.NavigationItemWidget
 import io.a10vm.ui.page.main.widget.setting.SegmentedColumn
 import io.a10vm.ui.theme.getMaterial3AppBarColor
+import top.yukonga.miuix.kmp.blur.layerBackdrop
 import io.a10vm.ui.theme.rememberMaterial3BlurBackdrop
 import io.a10vm.ui.theme.verseBoxMaterial3BlurEffect
 import io.a10vm.ui.vm.VmActions
@@ -118,7 +119,9 @@ fun RomVersionPage(id: String, useBlur: Boolean) {
         },
     ) { paddingValues ->
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .then(backdrop?.let { Modifier.layerBackdrop(it) } ?: Modifier),
             contentPadding = PaddingValues(
                 top = paddingValues.calculateTopPadding(),
                 bottom = paddingValues.calculateBottomPadding() + 24.dp,
