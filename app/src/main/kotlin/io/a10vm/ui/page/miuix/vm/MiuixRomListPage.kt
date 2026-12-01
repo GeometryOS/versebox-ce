@@ -94,9 +94,9 @@ fun MiuixRomListPage(useBlur: Boolean, mode: RomListMode = RomListMode.Manage, r
 
     // 定位：修复链带过来的 key 落到具体行（09/04 §2 第 4 步）。
     // index 按**本分支的 item 结构**算（加载项 / 空态 / 组标题 / 每行各一个 item），不是猜的。
-    LaunchedEffect(state.highlightKey, state.blinkToken) {
-        val key = state.highlightKey ?: return@LaunchedEffect
-        val index = romItemIndex(state.groups, key)
+    LaunchedEffect(state.highlightRowId, state.blinkToken) {
+        val rowId = state.highlightRowId ?: return@LaunchedEffect
+        val index = romItemIndex(state.groups, rowId)
         if (index >= 0) listState.animateScrollToItem(index)
     }
 
@@ -149,7 +149,7 @@ fun MiuixRomListPage(useBlur: Boolean, mode: RomListMode = RomListMode.Manage, r
                         rom = rom,
                         pickMode = state.isPick,
                         onOpen = { navigator.push(Route.RomDetail(rom.rowId, state.isPick)) },
-                        highlight = state.highlightKey == rom.key,
+                        highlight = state.highlightRowId == rom.rowId,
                         onHighlightFinished = { viewModel.dispatch(RomListAction.ConsumeFocus) },
                         onDelete = { viewModel.dispatch(RomListAction.RequestDelete(rom.rowId)) },
                         onCheck = { viewModel.dispatch(RomListAction.CheckRom(rom.rowId)) },
@@ -385,11 +385,11 @@ internal fun MiuixRomCard(
  *
  * @return -1 = 这一行不在当前列表里（例如已被删除）
  */
-private fun romItemIndex(groups: List<RomGroup>, key: String): Int {
+private fun romItemIndex(groups: List<RomGroup>, rowId: String): Int {
     var index = 0
     for (group in groups) {
         index++ // 组标题（SmallTitle）
-        val offset = group.items.indexOfFirst { it.key == key }
+        val offset = group.items.indexOfFirst { it.rowId == rowId }
         if (offset >= 0) return index + offset
         index += group.items.size
     }

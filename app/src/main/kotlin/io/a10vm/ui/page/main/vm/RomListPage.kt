@@ -55,6 +55,7 @@ import io.a10vm.ui.page.main.widget.setting.NavigationItemWidget
 import io.a10vm.ui.page.main.widget.setting.PageLoadingIndicator
 import io.a10vm.ui.page.main.widget.setting.SegmentedColumn
 import io.a10vm.ui.theme.getMaterial3AppBarColor
+import top.yukonga.miuix.kmp.blur.layerBackdrop
 import io.a10vm.ui.theme.rememberMaterial3BlurBackdrop
 import io.a10vm.ui.theme.verseBoxMaterial3BlurEffect
 import me.kanadex.geometryos.rom.RomConfirmKind
@@ -144,7 +145,9 @@ fun RomListPage(useBlur: Boolean, mode: RomListMode = RomListMode.Manage, restor
     ) { paddingValues ->
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .then(backdrop?.let { Modifier.layerBackdrop(it) } ?: Modifier),
             contentPadding = PaddingValues(
                 top = paddingValues.calculateTopPadding(),
                 bottom = paddingValues.calculateBottomPadding() + 24.dp,
@@ -178,7 +181,7 @@ fun RomListPage(useBlur: Boolean, mode: RomListMode = RomListMode.Manage, restor
                                         rom = rom,
                                         pickMode = state.isPick,
                                         onOpen = { navigator.push(Route.RomDetail(rom.rowId, state.isPick)) },
-                                        highlight = state.highlightKey == rom.key,
+                                        highlight = state.highlightRowId == rom.rowId,
                                         onHighlightFinished = { viewModel.dispatch(RomListAction.ConsumeFocus) },
                                         onDelete = { viewModel.dispatch(RomListAction.RequestDelete(rom.rowId)) },
                                         onCheck = { viewModel.dispatch(RomListAction.CheckRom(rom.rowId)) },
@@ -199,9 +202,9 @@ fun RomListPage(useBlur: Boolean, mode: RomListMode = RomListMode.Manage, restor
     RomOperationDialogs(state, viewModel::dispatch, backdrop)
 
     // 定位：修复链带过来的 key 落到对应组（09/04 §2 第 4 步）。
-    LaunchedEffect(state.highlightKey, state.blinkToken) {
-        val key = state.highlightKey ?: return@LaunchedEffect
-        val index = romGroupIndex(state.groups, key)
+    LaunchedEffect(state.highlightRowId, state.blinkToken) {
+        val rowId = state.highlightRowId ?: return@LaunchedEffect
+        val index = romGroupIndex(state.groups, rowId)
         if (index >= 0) listState.animateScrollToItem(index)
     }
 
@@ -279,8 +282,8 @@ private val ROM_ZIP_TYPES = arrayOf("application/zip", "application/octet-stream
  * M3 把**一个组**渲染成一个 LazyColumn item（`SegmentedColumn` 内部再铺行），
  * 所以这里只能滚到组：目标行一定在组的第一屏内（同组 ROM 数量远小于一屏）。
  */
-private fun romGroupIndex(groups: List<RomGroup>, key: String): Int =
-    groups.indexOfFirst { group -> group.items.any { it.key == key } }
+private fun romGroupIndex(groups: List<RomGroup>, rowId: String): Int =
+    groups.indexOfFirst { group -> group.items.any { it.rowId == rowId } }
 
 /** 一个 ROM 行：`BaseItemContainer` 承担分组形状与底色，行内只有库组件。 */
 @Composable

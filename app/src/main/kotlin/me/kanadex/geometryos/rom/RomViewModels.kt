@@ -56,7 +56,8 @@ data class RomListState(
     val notice: RomNotice? = null,
     val createRoute: io.a10vm.ui.navigation.Route.CreateVm? = null,
     // 要定位并闪烁的那一行
-    val highlightKey: String? = null,
+    /** 要闪的那一行的 rowId。rowId 含来源与内容指纹，同版本的另一份不会被命中。 */
+    val highlightRowId: String? = null,
     // 每次定位加一，同一个 key 连着定位两次也要再闪
     val blinkToken: Int = 0,
     // 本页用途，决定分组方式、右下角按钮和标题
@@ -265,7 +266,7 @@ class RomListViewModel(
             RomListAction.ConsumePicked -> _state.update { it.copy(pickedKey = null) }
             RomListAction.ConsumeMessage -> _state.update { it.copy(message = null) }
             RomListAction.ConsumeCreateRequest -> _state.update { it.copy(createRoute = null) }
-            RomListAction.ConsumeFocus -> _state.update { it.copy(highlightKey = null) }
+            RomListAction.ConsumeFocus -> _state.update { it.copy(highlightRowId = null) }
         }
     }
 
@@ -298,15 +299,14 @@ class RomListViewModel(
         pendingFocus = null
         appState.consumeRomFocus()
         // 先按 rowId 定位。同版本可能有内置与本地两行，只按 romKey 取第一条会修错那一份
-        val row = focus.rowId?.let { id -> rows.firstOrNull { it.rowId == id } }
-            ?: rows.firstOrNull { it.key == focus.key }
+        val row = rows.focused(focus.rowId, focus.key)
         if (row == null) {
             _state.update { it.copy(message = "这条 ROM 已经不在列表里了") }
             return
         }
         scope.launch {
             delay(FOCUS_DELAY_MILLIS)
-            _state.update { it.copy(highlightKey = row.key, blinkToken = it.blinkToken + 1) }
+            _state.update { it.copy(highlightRowId = row.rowId, blinkToken = it.blinkToken + 1) }
             /**
              * 定位不等于修复。解包是 GB 级、几十秒起的动作，只有启动链发来的请求才真解；
              * 只定位的请求到这里就结束，不能因为有人发过一次定位就替他解一份 ROM

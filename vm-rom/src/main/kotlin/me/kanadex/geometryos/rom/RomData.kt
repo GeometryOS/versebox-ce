@@ -121,6 +121,13 @@ data class RomRow(
 }
 
 /**
+ * 定位请求要落到哪一行。rowId 是唯一身份；只有旧调用点没带 rowId 时才退回 key，
+ * 退回后只能取同版本的第一行，调用方必须知道这个边界。
+ */
+fun List<RomRow>.focused(rowId: String?, key: String): RomRow? =
+    rowId?.let { id -> firstOrNull { it.rowId == id } } ?: firstOrNull { it.key == key }
+
+/**
  * 一次解包检查的结论，只覆盖派生层。
  * 只比对清单里的存在性和字节数，全量哈希太慢，内容对不对由解包时的逐条校验保证。
  */
