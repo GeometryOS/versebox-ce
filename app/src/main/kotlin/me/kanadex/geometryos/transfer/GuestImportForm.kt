@@ -14,7 +14,10 @@ import io.a10vm.ui.vm.VmActions
 import java.text.Collator
 import kotlinx.coroutines.*
 
-internal data class AppEntry(val source: ImportDraft.Source, val installed: Long, val updated: Long)
+internal data class AppEntry(
+    val source: ImportDraft.Source, val installed: Long, val updated: Long,
+    val guestIcon: (() -> android.graphics.drawable.Drawable?)? = null,
+)
 internal enum class SourceOrder(val text: String) {
     Name("应用名称"), Package("包名"), Installed("安装时间"), Updated("更新时间")
 }
@@ -69,7 +72,7 @@ internal class GuestImportForm(private val drafts: GuestImportDrafts, private va
     }
 
     fun documents(category: ImportDraft.Category, uris: List<Uri>) {
-        if (!busy && uris.isNotEmpty()) execute { persist(draft.selecting(category, drafts.documents(uris))) }
+        if (!busy && uris.isNotEmpty()) execute { persist(draft.selecting(category, drafts.documents(category, uris))) }
     }
 
     fun clear() { if (!busy) execute { persist(ImportDraft()) } }

@@ -202,6 +202,8 @@ class NativeGraphicsSession(
     }
 
     fun installApk(apk: File): String = checkNotNull(framework) { "请先启动 ${rom.name}" }.installApk(apk)
+    fun listInstalledPackages(): String = checkNotNull(framework) { "请先启动 ${rom.name}" }.listInstalledPackages()
+    fun packagePaths(pkg: String): String = checkNotNull(framework) { "请先启动 ${rom.name}" }.packagePaths(pkg)
     fun cancelGuestInstall() { framework?.cancelPackageInstall() }
 
     fun installApks(apks: List<File>): String = checkNotNull(framework) { "请先启动 ${rom.name}" }.installApks(apks)

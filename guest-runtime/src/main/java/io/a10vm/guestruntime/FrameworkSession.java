@@ -968,6 +968,20 @@ public final class FrameworkSession implements AutoCloseable {
         return installApks(java.util.Collections.singletonList(apk));
     }
 
+    public String listInstalledPackages() throws Exception {
+        if (!isAlive() || desktopEnvironment == null) throw new IllegalStateException("请先启动 " + runtime.label());
+        return runPackageCommand(packageEnvironment(), "package-list", 120,
+                new String[] {"package", "list", "packages", "-f", "--user", "0"});
+    }
+
+    /** Every APK of one package (base and splits) as reported by the guest PackageManager. */
+    public String packagePaths(String pkg) throws Exception {
+        if (!isAlive() || desktopEnvironment == null) throw new IllegalStateException("请先启动 " + runtime.label());
+        if (pkg == null || !pkg.matches("[A-Za-z0-9_.]+")) throw new IllegalArgumentException("Invalid package: " + pkg);
+        return runPackageCommand(packageEnvironment(), "package-path", 60,
+                new String[] {"package", "path", pkg});
+    }
+
     /**
      * 通过客体自己的 `package` 服务安装 APK。
      *

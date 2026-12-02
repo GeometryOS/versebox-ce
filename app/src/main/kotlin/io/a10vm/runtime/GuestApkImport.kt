@@ -74,30 +74,44 @@ internal class GuestApkImport(private val context: Context) {
         return Result(text = text, imported = installed, total = names.size, failure = failure)
     }
 
-    fun install(uri: Uri, session: NativeGraphicsSession, deviceName: String): String {
+    fun install(uri: Uri, session: NativeGraphicsSession, deviceName: String): String =
+        install(listOf(uri), session, deviceName)
+
+    /**
+     * Installs one selected batch as a single guest session. APKs of the same package
+     * (base and its splits) must be committed together or the guest rejects them.
+     */
+    fun install(uris: List<Uri>, session: NativeGraphicsSession, deviceName: String): String {
+        require(uris.isNotEmpty()) { "请选择 APK 文件" }
         val rom = session.rom
         val directory = session.importsDirectory()
-        val apk = File.createTempFile("import-", ".apk", directory)
+        val files = mutableListOf<File>()
         try {
-            context.contentResolver.openInputStream(uri).use { input ->
-                requireNotNull(input) { "读取 APK 失败" }
-                apk.outputStream().use { output -> input.copyTo(output) }
-            }
-            @Suppress("DEPRECATION")
-            val info = context.packageManager.getPackageArchiveInfo(apk.path, 0)
-            requireNotNull(info) { "请选择完整 APK 文件" }
+            val packages = uris.mapIndexed { index, uri ->
+                val apk = File.createTempFile("import-", ".apk", directory)
+                files += apk
+                context.contentResolver.openInputStream(uri).use { input ->
+                    requireNotNull(input) { "读取 APK 失败" }
+                    apk.outputStream().use { output -> input.copyTo(output) }
+                }
+                @Suppress("DEPRECATION")
+                val info = context.packageManager.getPackageArchiveInfo(apk.path, 0)
+                requireNotNull(info) { "请选择完整 APK 文件（第 " + (index + 1) + " 个）" }
+                info.packageName
+            }.distinct()
+            require(packages.size == 1) { "一次只能安装同一个应用的文件" }
             val output = try {
-                session.installApk(apk)
+                session.installApks(files)
             } catch (failure: Exception) {
                 val text = failure.message.orEmpty()
                 val reason = Regex("Failure \\[([^]]+)]").find(text)?.groupValues?.get(1)
                     ?: text.lineSequence().lastOrNull { it.isNotBlank() }?.take(200)
                     ?: "安装失败"
-                throw IllegalStateException("安装失败：$reason", failure)
+                throw IllegalStateException("安装失败：" + reason, failure)
             }
-            return "${info.packageName} 已安装到 $deviceName（${rom.name}），进入桌面应用抽屉即可打开。\n$output"
+            return packages.single() + " 已安装到 " + deviceName + "（" + rom.name + "），进入桌面应用抽屉即可打开。\n" + output
         } finally {
-            apk.delete()
+            files.forEach(File::delete)
         }
     }
 }

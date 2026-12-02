@@ -8,7 +8,7 @@ data class ImportDraft(
     val packages: List<Source> = emptyList(),
     val files: List<Source> = emptyList(),
 ) {
-    data class Source(val key: String, val label: String)
+    data class Source(val key: String, val label: String, /** Package name; APKs of one package install in a single session. */ val group: String? = null)
     enum class Category { Application, Package, File }
     data class Task(val category: Category, val sources: List<Source>) {
         val label: String get() = summarize(sources)
@@ -33,7 +33,10 @@ data class ImportDraft(
 
     fun plan(): List<Task> = buildList {
         for (source in applications.distinctBy(Source::key)) add(Task(Category.Application, listOf(source)))
-        for (source in packages.distinctBy(Source::key)) add(Task(Category.Package, listOf(source)))
+        packages.distinctBy(Source::key)
+            .groupBy { it.group ?: it.key }
+            .values
+            .forEach { add(Task(Category.Package, it)) }
         if (files.isNotEmpty()) add(Task(Category.File, files.distinctBy(Source::key)))
     }
 

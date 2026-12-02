@@ -43,6 +43,23 @@ class ImportDraftTest {
         assertEquals(listOf(file, apk), plan[3].sources)
     }
 
+    @Test fun splitApksOfOnePackageShareASingleInstallTask() {
+        val base = ImportDraft.Source("content://apk/base", "base.apk", "com.sample.split")
+        val split = ImportDraft.Source("content://apk/split", "split_config.arm64_v8a.apk", "com.sample.split")
+        val other = ImportDraft.Source("content://apk/other", "other.apk", "com.sample.other")
+
+        val plan = ImportDraft(packages = listOf(base, split, other)).plan()
+
+        assertEquals(2, plan.size)
+        assertEquals(listOf(base, split), plan[0].sources)
+        assertEquals(listOf(other), plan[1].sources)
+    }
+
+    @Test fun packagesWithoutGroupStillInstallOneByOne() {
+        val plan = ImportDraft(packages = listOf(apk, ImportDraft.Source("content://apk/2", "second.apk"))).plan()
+        assertEquals(2, plan.size)
+    }
+
     @Test fun summaryUsesFirstSpecificNameAndCount() {
         assertEquals("installer.apk", ImportDraft.summarize(listOf(apk)))
         assertEquals("installer.apk 等2项", ImportDraft.summarize(listOf(apk, file)))
