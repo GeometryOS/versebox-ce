@@ -115,6 +115,8 @@ fun MiuixSettingsScaffold(
     belowTopBar: @Composable () -> Unit = {},
     floatingActionButton: @Composable () -> Unit = {},
     snackbarHost: @Composable () -> Unit = {},
+    bottomBar: @Composable () -> Unit = {},
+    sharedBackdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop? = null,
     /**
      * 列表状态。需要「滚到某一行」的页面（记录定位 09/05、ROM 定位 09/04）自己持有并传进来；
      * 其余页面用默认值即可。**不要在页面里另建一个 LazyColumn**——那会绕开骨架的内距规则。
@@ -124,7 +126,7 @@ fun MiuixSettingsScaffold(
 ) {
     val navigator = LocalNavigator.current
     val scrollBehavior = MiuixScrollBehavior()
-    val backdrop = rememberMiuixBlurBackdrop(enableBlur)
+    val backdrop = sharedBackdrop ?: rememberMiuixBlurBackdrop(enableBlur)
     val horizontalInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal).asPaddingValues()
     val layoutDirection = LocalLayoutDirection.current
 
@@ -155,6 +157,7 @@ fun MiuixSettingsScaffold(
         },
         floatingActionButton = floatingActionButton,
         snackbarHost = snackbarHost,
+        bottomBar = bottomBar,
     ) { paddingValues ->
         LazyColumn(
             state = listState,

@@ -70,7 +70,13 @@ sealed interface Route : NavKey {
     data class VmImport(val id: String) : Route
 
     @Serializable
-    data class VmAppPicker(val id: String) : Route
+    data class VmExport(val id: String) : Route
+
+    @Serializable
+    data class VmExportFiles(val id: String) : Route
+
+    @Serializable
+    data class VmAppPicker(val id: String, val export: Boolean = false) : Route
 
     /**
      * ROM 版本管理：管理页「运行」分组的第一行进入（`docs/rom-package/14-版本管理/01` §2）。

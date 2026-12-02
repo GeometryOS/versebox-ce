@@ -12,6 +12,8 @@ import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.icon.extended.Delete
+import top.yukonga.miuix.kmp.icon.extended.ExpandLess
+import top.yukonga.miuix.kmp.icon.extended.ExpandMore
 import top.yukonga.miuix.kmp.icon.extended.Info
 import top.yukonga.miuix.kmp.icon.extended.Ok
 import top.yukonga.miuix.kmp.icon.extended.Refresh
@@ -26,6 +28,8 @@ object AppMiuixIcons {
     val Ok = MiuixIcons.Regular.Ok
     val Delete = MiuixIcons.Regular.Delete
     val Tune = MiuixIcons.Regular.Tune
+    val ExpandMore = MiuixIcons.Regular.ExpandMore
+    val ExpandLess = MiuixIcons.Regular.ExpandLess
 
     // --- Navigation Icons ---
     val Back = MiuixIcons.Regular.Back

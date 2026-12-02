@@ -236,7 +236,17 @@ fun VerseBoxNavContainer(uiState: ThemeState, mainContent: @Composable () -> Uni
             }
             entry<Route.VmAppPicker>(swipeDismiss = swipeBackDirection) { key ->
                 VerseBoxNavEntry(interceptPredictiveBack, onBack) {
-                    me.kanadex.geometryos.transfer.GuestAppPickerScreen(key.id, uiState.useMiuix, useBlur) { navigator.pop() }
+                    me.kanadex.geometryos.transfer.GuestAppPickerScreen(key.id, uiState.useMiuix, useBlur, key.export) { navigator.pop() }
+                }
+            }
+            entry<Route.VmExport>(swipeDismiss = NavSwipeDirection.None) { key ->
+                VerseBoxNavEntry(interceptPredictiveBack, onBack) {
+                    me.kanadex.geometryos.transfer.GuestExportScreen(key.id, uiState.useMiuix, useBlur)
+                }
+            }
+            entry<Route.VmExportFiles>(swipeDismiss = swipeBackDirection) { key ->
+                VerseBoxNavEntry(interceptPredictiveBack, onBack) {
+                    me.kanadex.geometryos.transfer.GuestExportFilePicker(key.id, uiState.useMiuix, useBlur, uiState.useAppleFloatingBar)
                 }
             }
             entry<Route.VmTaskQueue>(swipeDismiss = swipeBackDirection) { key ->

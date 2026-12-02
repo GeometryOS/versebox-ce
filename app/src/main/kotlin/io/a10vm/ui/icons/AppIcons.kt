@@ -97,6 +97,14 @@ import androidx.compose.material.icons.twotone.Tag
 import androidx.compose.material.icons.twotone.Terminal
 import androidx.compose.material.icons.twotone.Timer
 import androidx.compose.material.icons.twotone.TouchApp
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.InsertDriveFile
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.AudioFile
+import androidx.compose.material.icons.rounded.FolderZip
+import androidx.compose.material.icons.rounded.Android
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.twotone.VerifiedUser
 import androidx.compose.material.icons.twotone.WebAsset
 import androidx.compose.material.icons.twotone.Widgets
@@ -111,6 +119,14 @@ object AppIcons {
     // Or replace them with your own icon resources
     val Android = Icons.TwoTone.Android
     val Check = Icons.Rounded.Check
+    val Folder = Icons.Rounded.Folder
+    val File = Icons.Rounded.InsertDriveFile
+    val FileImage = Icons.Rounded.Image
+    val FileVideo = Icons.Rounded.Movie
+    val FileAudio = Icons.Rounded.AudioFile
+    val FileArchive = Icons.Rounded.FolderZip
+    val FileApk = Icons.Rounded.Android
+    val FileDocument = Icons.Rounded.Description
     val Play = Icons.Rounded.PlayArrow
     val Stop = Icons.Rounded.Stop
     val Filter = Icons.Rounded.FilterList

@@ -191,6 +191,67 @@ private fun rememberGravityRotatedHighlight(base: Highlight, extraDegrees: Float
 }
 
 @Composable
+internal fun Modifier.floatingBarSurface(
+    backdrop: Backdrop,
+    mode: FloatingBottomBarMode,
+    color: Color,
+    pressProgress: () -> Float = { 0f },
+): Modifier {
+    val pillShape = CircleShape
+    val isInDark = VerseBoxTheme.isDark
+    val isLiquidGlassMode = mode == FloatingBottomBarMode.LiquidGlass
+    val isBlurMode = mode == FloatingBottomBarMode.Blur
+    val baseHighlight = rememberGravityRotatedHighlight(iosIndicatorSpecular, extraDegrees = -45f)
+    val containerColor = if (isLiquidGlassMode) color.copy(0.4f) else color
+    return this
+        .dropShadow(
+            shape = pillShape,
+            shadow = Shadow(
+                radius = 10.dp,
+                color = Color.Black,
+                alpha = if (isInDark) 0.2f else 0.1f,
+            ),
+        )
+        .then(
+            if (isLiquidGlassMode) {
+                Modifier.drawBackdrop(
+                    backdrop = backdrop,
+                    shape = { pillShape },
+                    effects = {
+                        vibrancy()
+                        blur(4.dp.toPx(), 4.dp.toPx())
+                        lens(
+                            refractionHeight = 24.dp.toPx(),
+                            refractionAmount = 24.dp.toPx(),
+                        )
+                    },
+                    highlight = { baseHighlight.copy(alpha = 0.75f) },
+                    layerBlock = {
+                        val width = size.width.coerceAtLeast(1f)
+                        val s = lerp(1f, 1f + 16.dp.toPx() / width, pressProgress())
+                        scaleX = s
+                        scaleY = s
+                    },
+                    onDrawSurface = { drawRect(containerColor) },
+                )
+            } else if (isBlurMode) {
+                Modifier.drawBackdrop(
+                    backdrop = backdrop,
+                    shape = { pillShape },
+                    effects = {
+                        blur(25.dp.toPx(), 25.dp.toPx())
+                    },
+                    onDrawSurface = {
+                        drawRect(containerColor.copy(alpha = 0.65f))
+                    },
+                )
+            } else {
+                Modifier.background(containerColor, pillShape)
+            },
+        )
+}
+
+@Composable
 fun <T> FloatingBottomBar(
     items: List<T>,
     selectedIndex: () -> Int,
@@ -380,7 +441,6 @@ fun <T> FloatingBottomBar(
             null
         }
 
-    val baseHighlight = rememberGravityRotatedHighlight(iosIndicatorSpecular, extraDegrees = -45f)
     val pillHighlight = rememberGravityRotatedHighlight(iosIndicatorSpecular, extraDegrees = 90f)
 
     val combinedBackdrop = rememberCombinedBackdrop(backdrop, tabsBackdrop)
@@ -400,51 +460,7 @@ fun <T> FloatingBottomBar(
                         tabWidthPx = (contentWidthPx / tabsCount).coerceAtLeast(0f)
                     }
                     .graphicsLayer { translationX = panelOffset }
-                    .dropShadow(
-                        shape = pillShape,
-                        shadow = Shadow(
-                            radius = 10.dp,
-                            color = Color.Black,
-                            alpha = if (isInDark) 0.2f else 0.1f,
-                        ),
-                    )
-                    .then(
-                        if (isLiquidGlassMode) {
-                            Modifier.drawBackdrop(
-                                backdrop = backdrop,
-                                shape = { pillShape },
-                                effects = {
-                                    vibrancy()
-                                    blur(4.dp.toPx(), 4.dp.toPx())
-                                    lens(
-                                        refractionHeight = 24.dp.toPx(),
-                                        refractionAmount = 24.dp.toPx(),
-                                    )
-                                },
-                                highlight = { baseHighlight.copy(alpha = 0.75f) },
-                                layerBlock = {
-                                    val width = size.width.coerceAtLeast(1f)
-                                    val s = lerp(1f, 1f + 16.dp.toPx() / width, dampedDragAnimation.pressProgress)
-                                    scaleX = s
-                                    scaleY = s
-                                },
-                                onDrawSurface = { drawRect(containerColor) },
-                            )
-                        } else if (isBlurMode) {
-                            Modifier.drawBackdrop(
-                                backdrop = backdrop,
-                                shape = { pillShape },
-                                effects = {
-                                    blur(25.dp.toPx(), 25.dp.toPx())
-                                },
-                                onDrawSurface = {
-                                    drawRect(containerColor.copy(alpha = 0.65f))
-                                },
-                            )
-                        } else {
-                            Modifier.background(containerColor, pillShape)
-                        },
-                    )
+                    .floatingBarSurface(backdrop, mode, colors.containerColor) { dampedDragAnimation.pressProgress }
                     .then(
                         if (isLiquidGlassMode && interactiveHighlight != null) {
                             interactiveHighlight.modifier.then(interactiveHighlight.gestureModifier)

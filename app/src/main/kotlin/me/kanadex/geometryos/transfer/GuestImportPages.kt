@@ -184,8 +184,8 @@ internal fun MiuixGuestImportForm(
  * 因此换排序不会把列表换成加载态。
  */
 private class PickerState(
-    private val context: android.content.Context,
-    private val drafts: GuestImportDrafts,
+    private val loadRows: suspend () -> Pair<List<ImportDraft.Source>, List<AppEntry>>,
+    private val saveRows: suspend (List<ImportDraft.Source>) -> Unit,
     private val scope: CoroutineScope,
 ) {
     var visible by mutableStateOf<List<AppEntry>>(emptyList())
@@ -203,15 +203,26 @@ private class PickerState(
     private val sources = LinkedHashMap<String, ImportDraft.Source>()
     private var apps: List<AppEntry> = emptyList()
     private var job: Job? = null
+    private var write: Job? = null
+    var error by mutableStateOf<String?>(null)
+        private set
+
+    fun finish(back: () -> Unit) { scope.launch { write?.join(); if (error == null) back() } }
 
     fun start() {
         scope.launch {
-            val draft = withContext(Dispatchers.IO) { drafts.load() }
-            draft.applications.forEach { sources[it.key] = it }
-            selectedKeys = sources.keys.toSet()
-            apps = InstalledAppCatalog.load(context)
+            try {
+                val (selection, rows) = loadRows()
+                selection.forEach { sources[it.key] = it }
+                selectedKeys = sources.keys.toSet()
+                apps = rows
+                visible = withContext(Dispatchers.Default) { projectSources(rows, query, order, reverse) }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                error = failure.message ?: "读取应用失败"
+            }
             loaded = true
-            recompute()
         }
     }
 
@@ -223,7 +234,13 @@ private class PickerState(
         if (sources.remove(row.source.key) == null) sources[row.source.key] = row.source
         selectedKeys = sources.keys.toSet()
         val next = apps.filter { it.source.key in sources }.map { it.source } + sources.values
-        scope.launch { drafts.save(ImportDraft().selecting(ImportDraft.Category.Application, next.distinctBy { it.key })) }
+        val previous = write
+        write = scope.launch {
+            previous?.join()
+            try { saveRows(next.distinctBy { it.key }); error = null }
+            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (failure: Exception) { error = failure.message ?: "保存应用选择失败" }
+        }
     }
 
     private fun recompute() {
@@ -240,23 +257,43 @@ private class PickerState(
 }
 
 @Composable
-internal fun GuestAppPickerScreen(id: String, miuix: Boolean, blur: Boolean, back: () -> Unit) {
+internal fun GuestAppPickerScreen(id: String, miuix: Boolean, blur: Boolean, export: Boolean = false, back: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val state = remember(id) { PickerState(context, GuestImportDrafts(context, id), scope) }
+    val state = remember(id, export) {
+        val drafts = GuestImportDrafts(context, id)
+        PickerState(
+            loadRows = {
+                if (!export) drafts.load().applications to InstalledAppCatalog.load(context)
+                else io.a10vm.runtime.VmService.guestExport(id) { operation, session ->
+                    operation.draft().apps to operation.apps(checkNotNull(session) { "请先启动虚拟机" }).map {
+                        AppEntry(it.source, 0, 0, it.icon)
+                    }
+                }
+            },
+            saveRows = { rows ->
+                if (!export) drafts.save(drafts.load().selecting(ImportDraft.Category.Application, rows))
+                else io.a10vm.runtime.VmService.guestExport(id) { operation, _ -> operation.updateDraft(operation.draft().copy(apps = rows)) }
+            },
+            scope = scope,
+        )
+    }
+    val finish = { state.finish(back) }
     LaunchedEffect(Unit) { state.start() }
     var menu by remember { mutableStateOf(false) }
     var expanded by rememberSaveable { mutableStateOf(false) }
     var search by remember { mutableStateOf(VmSearchStatus("搜索应用")) }
     if (miuix) MiuixAppPicker(blur, state, search, { status -> search = status; state.updateQuery(status.query) },
-        menu, { menu = it }, back)
-    else MaterialAppPicker(blur, state, expanded, { expanded = it }, menu, { menu = it }, back)
+        menu, { menu = it }, finish)
+    else MaterialAppPicker(blur, state, expanded, { expanded = it }, menu, { menu = it }, finish)
 }
 
 private fun appRows(
     state: PickerState, miuix: Boolean,
 ): LazyListScope.() -> Unit = {
-    if (!state.loaded) {
+    if (state.error != null) {
+        item { if (miuix) BasicComponent(title = state.error.orEmpty()) else Text(state.error.orEmpty(), Modifier.padding(16.dp)) }
+    } else if (!state.loaded) {
         item {
             if (miuix) MiuixPageLoading("正在读取应用…", Modifier.fillParentMaxSize())
             else PageLoadingIndicator("正在读取应用…", Modifier.fillParentMaxSize())
@@ -280,7 +317,7 @@ private fun appRows(
                     titleColor = BasicComponentDefaults.titleColor(
                         color = if (checked) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface,
                     ),
-                    startAction = { AppIcon(row.source.key, 40) },
+                    startAction = { AppIcon(row, 40) },
                     endActions = {
                         if (checked) MiuixIcon(AppMiuixIcons.Ok, "已选择", tint = MiuixTheme.colorScheme.primary)
                     },
@@ -299,7 +336,7 @@ private fun appRows(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceBright),
                 ) {
                     ListItem(
-                        leadingContent = { AppIcon(row.source.key, 40) },
+                        leadingContent = { AppIcon(row, 40) },
                         headlineContent = {
                             Text(row.source.label,
                                 color = if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
@@ -317,12 +354,14 @@ private fun appRows(
 }
 
 @Composable
-private fun AppIcon(packageName: String, size: Int) {
+private fun AppIcon(row: AppEntry, size: Int) {
+    val packageName = row.source.key
     val context = LocalContext.current
-    val bitmap by produceState<ImageBitmap?>(null, packageName) {
+    val bitmap by produceState<ImageBitmap?>(null, row) {
         value = withContext(Dispatchers.IO) {
             runCatching {
-                context.packageManager.getApplicationIcon(packageName).toBitmap(size * 2, size * 2).asImageBitmap()
+                (row.guestIcon?.invoke() ?: if (row.guestIcon == null) context.packageManager.getApplicationIcon(packageName) else null)
+                    ?.toBitmap(size * 2, size * 2)?.asImageBitmap()
             }.getOrNull()
         }
     }
