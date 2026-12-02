@@ -60,6 +60,12 @@ enum class RecordKind(val label: String) {
     GLOBAL_VM_DEFAULT("全局默认设置"),
     IMPORT_VM_BACKUP("导入虚拟机备份"),
     EXPORT_VM_BACKUP("导出虚拟机备份"),
+    EXPORT_GUEST_APP("导出客体应用"),
+    EXPORT_GUEST_FILES("导出客体文件"),
+    PREPARE_GUEST_EXPORT("准备客体导出"),
+    SAVE_GUEST_EXPORT("保存客体导出"),
+    CLEAR_GUEST_EXPORT("清空待导出内容"),
+    UPDATE_GUEST_EXPORT_DRAFT("更新待导出选择"),
 }
 
 enum class RecordStatus(val label: String) {

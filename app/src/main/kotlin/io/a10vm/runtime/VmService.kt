@@ -23,6 +23,8 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
+import me.kanadex.geometryos.transfer.GuestExportOperation
+import me.kanadex.geometryos.transfer.GuestDirectory
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -90,6 +92,40 @@ class VmService : Service() {
             return result.await()
         }
 
+        internal suspend fun <T> guestExport(
+            id: String,
+            action: (GuestExportOperation, NativeGraphicsSession?) -> T,
+        ): T = withContext(Dispatchers.Main.immediate) {
+            val service = checkNotNull(activeService) { "虚拟机服务尚未连接" }
+            val instance = checkNotNull(service.instances[id]) { "虚拟机尚未加载" }
+            check(!service.destroyed && !instance.deleted && !instance.deleting && instance.busy.compareAndSet(false, true)) { "虚拟机正在执行其他操作" }
+            val result = CompletableDeferred<T>()
+            instance.worker.execute {
+                try {
+                    check(!service.destroyed && !instance.deleted && !instance.deleting) { "虚拟机已不存在" }
+                    val operation = GuestExportOperation(service, instance.device, instance::exportDirectory)
+                    val value = action(operation, instance.session?.takeIf { it.alive })
+                    instance.busy.set(false)
+                    result.complete(value)
+                } catch (failure: Throwable) {
+                    instance.busy.set(false)
+                    result.completeExceptionally(failure)
+                } finally {
+                    service.main.post {
+                        if (!instance.deleted && !service.destroyed) {
+                            if (instance.stopRequested.getAndSet(false)) {
+                                service.startService(Intent(service, VmService::class.java).setAction(STOP)
+                                    .putExtra(EXTRA_INSTANCE, id))
+                            }
+                            service.publish(instance)
+                        }
+                    }
+                }
+            }
+            service.publish(instance)
+            result.await()
+        }
+
         internal suspend fun importDraft(id: String, draft: me.kanadex.geometryos.transfer.ImportDraft) {
             withContext(Dispatchers.Main.immediate) {
                 val service = checkNotNull(activeService) { "虚拟机服务尚未连接" }
@@ -135,6 +171,21 @@ class VmService : Service() {
         // 名字来自注册表，可以被"重命名"改掉：必须可变，由 refreshNames() 刷新。
         @Volatile var name = device.name
         private val romCache = VmRomResolutionCache()
+        private var exportStorage: GuestDirectory? = null
+        private var exportStorageSession: NativeGraphicsSession? = null
+        private var exportStorageRuntime: String? = null
+
+        fun exportDirectory(): GuestDirectory {
+            val currentSession = session?.takeIf { it.alive }
+            val runtimeDir = device.runtimeDir
+            exportStorage?.takeIf { exportStorageSession === currentSession && exportStorageRuntime == runtimeDir }
+                ?.let { return it }
+            return GuestDirectory(File(filesDir, runtimeDir).toPath().resolve("rootfs"), "/storage/emulated/0").also {
+                exportStorage = it
+                exportStorageSession = currentSession
+                exportStorageRuntime = runtimeDir
+            }
+        }
         val rom: RomSpec? get() = resolveRom(device)
         val romSnapshot: RomSpec? get() = romCache.snapshot
 
@@ -405,7 +456,9 @@ class VmService : Service() {
                             "成功导入「" + label + "」"
                         }
                         me.kanadex.geometryos.transfer.ImportDraft.Category.Package -> {
-                            GuestApkImport(this).install(android.net.Uri.parse(task.sources.single().key), session, inst.name)
+                            GuestApkImport(this).install(
+                                task.sources.map { android.net.Uri.parse(it.key) }, session, inst.name,
+                            )
                             "成功安装 " + label
                         }
                         me.kanadex.geometryos.transfer.ImportDraft.Category.File -> {
@@ -1090,6 +1143,7 @@ class VmService : Service() {
         try { inst.session?.close() } catch (failure: Exception) {
             Log.w(TAG, "删除前停止失败：${failure.message}")
         }
+        me.kanadex.geometryos.transfer.GuestExportWorkspace(this, inst.id).clear()
         val files = filesDir.canonicalFile
         val root = File(files, inst.device.root).canonicalFile
         val targets = if (inst.device.root.isNotEmpty() && root.path.startsWith(files.path + File.separator))

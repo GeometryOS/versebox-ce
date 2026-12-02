@@ -65,6 +65,8 @@ object RecordRecovery {
         val cleanup = entry.cleanup ?: when (record.kind) {
             RecordKind.BACKUP_VM, RecordKind.RESTORE_VM, RecordKind.IMPORT_VM_BACKUP ->
                 BackupLibrary.get(context).discardInterruptedWorkspace(record.id)
+            RecordKind.PREPARE_GUEST_EXPORT ->
+                me.kanadex.geometryos.transfer.GuestExportWorkspace(context, record.vmId).discardInterrupted(record.id)
             else -> "此操作没有登记可回收的临时目录"
         }.also { message ->
             check(store.updateRunning(record.id, ContentValues().apply { put("recovery_cleanup", message) }))

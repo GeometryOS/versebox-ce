@@ -26,6 +26,32 @@ class GuestImportDraftsTest {
         assertEquals(listOf("content://f"), second.load().files.map { it.key })
     }
 
+    @Test fun exportWorkspaceRetainsPublishedOutputAcrossRecoveryAndIsolatesDeletion() {
+        val context = RuntimeEnvironment.getApplication()
+        val first = GuestExportWorkspace(context, "export-a")
+        val second = GuestExportWorkspace(context, "export-b")
+        val draft = GuestExportWorkspace.Draft(files = listOf(ImportDraft.Source("Download/example.txt", "example.txt")))
+        first.updateDraft(draft)
+        second.updateDraft(draft)
+        val stage = first.newStage(1)
+        val archive = GuestExportArchive()
+        val artifact = archive.prepare(stage, "VM", draft.selection, {
+            listOf(GuestExportArchive.Source(it.key) { "example".byteInputStream() })
+        })
+        val saved = first.publish(1, draft, artifact)
+        val interrupted = first.newStage(2)
+        java.nio.file.Files.write(interrupted.resolve("partial"), byteArrayOf(1))
+        first.discardInterrupted(2)
+        first.discardInterrupted(1)
+        assertTrue(java.nio.file.Files.notExists(interrupted))
+        assertTrue(java.nio.file.Files.isRegularFile(saved.artifact.path))
+        assertEquals(saved, GuestExportWorkspace(context, "export-a").load().ready)
+        first.clear()
+        assertEquals(GuestExportWorkspace.State(), first.load())
+        assertTrue(java.nio.file.Files.notExists(saved.artifact.path))
+        assertEquals(draft, second.load().draft)
+    }
+
     @Test fun replacingDraftDropsOtherCategories() = runBlocking {
         val context = RuntimeEnvironment.getApplication()
         val drafts = GuestImportDrafts(context, "vm-c")
