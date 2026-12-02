@@ -27,6 +27,7 @@ public final class NativeSurfaceView extends SurfaceView implements SurfaceHolde
         detach();
         window = next;
         if (next != null) getHolder().setFixedSize(next.width(), next.height());
+        requestLayout();
         attach();
     }
     private void attach() {
@@ -59,12 +60,10 @@ public final class NativeSurfaceView extends SurfaceView implements SurfaceHolde
     }
     @Override public boolean performClick() { super.performClick(); return true; }
     @Override protected void onMeasure(int widthSpec, int heightSpec) {
-        final int guestWidth = window != null ? window.width() : WindowBridge.WIDTH;
-        final int guestHeight = window != null ? window.height() : WindowBridge.HEIGHT;
-        int width = MeasureSpec.getSize(widthSpec), height = MeasureSpec.getSize(heightSpec);
-        if ((long)width * guestHeight > (long)height * guestWidth)
-            width = height * guestWidth / guestHeight;
-        else height = width * guestHeight / guestWidth;
-        setMeasuredDimension(width, height);
+        final int guestWidth = window != null ? window.width() : 0;
+        final int guestHeight = window != null ? window.height() : 0;
+        int[] size = SurfaceGeometry.fit(guestWidth, guestHeight,
+                MeasureSpec.getSize(widthSpec), MeasureSpec.getSize(heightSpec));
+        setMeasuredDimension(size[0], size[1]);
     }
 }

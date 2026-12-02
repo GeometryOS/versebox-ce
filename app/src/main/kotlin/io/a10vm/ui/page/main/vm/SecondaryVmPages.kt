@@ -331,6 +331,7 @@ fun VmManagePage(id: String, useBlur: Boolean) {
             // 1. 状态大卡：主页同款解剖（背景大图标 + 标题 + 说明），容器色随状态区分
             item {
                 Card(
+                    onClick = { device?.let { VmActions.launch(context, appState, it, runtime) } },
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 8.dp),
@@ -340,7 +341,6 @@ fun VmManagePage(id: String, useBlur: Boolean) {
                     ),
                 ) {
                     Box(modifier = Modifier.fillMaxWidth()) {
-                        // 背景大图标，与主页状态卡同款解剖
                         Box(
                             modifier = Modifier
                                 .matchParentSize()
@@ -396,7 +396,7 @@ fun VmManagePage(id: String, useBlur: Boolean) {
                 Button(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
                     onClick = { device?.let { VmActions.launch(context, appState, it, runtime) } },
                 ) {
                     Text(primaryLabel)
@@ -408,7 +408,7 @@ fun VmManagePage(id: String, useBlur: Boolean) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
                         .height(IntrinsicSize.Min),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
