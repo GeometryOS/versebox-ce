@@ -55,6 +55,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.a10vm.runtime.RenameResult
@@ -64,6 +65,7 @@ import io.a10vm.ui.icons.AppIcons
 import io.a10vm.ui.navigation.LocalNavigator
 import io.a10vm.ui.navigation.Route
 import io.a10vm.ui.page.main.widget.chip.CapsuleTag
+import io.a10vm.ui.page.main.widget.setting.rememberScrollAwareFab
 import io.a10vm.ui.settings.rememberAppPreferences
 import io.a10vm.ui.theme.getMaterial3AppBarColor
 import io.a10vm.ui.theme.rememberMaterial3BlurBackdrop
@@ -95,6 +97,8 @@ fun VmListPage(
     sharedBackdrop: LayerBackdrop? = null,
     title: String,
     outerPadding: PaddingValues = PaddingValues(),
+    /** 加号在主壳里：本页把"该收起多少"交回去，按钮显隐仍由主壳管。 */
+    onFabOffset: (Dp) -> Unit = {},
 ) {
     val navigator = LocalNavigator.current
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -108,6 +112,8 @@ fun VmListPage(
     val searchProjection = remember { VmListProjection() }
     val listState = rememberLazyListState()
     val searchListState = rememberLazyListState()
+    val fab = rememberScrollAwareFab(listState, outerPadding.calculateBottomPadding())
+    LaunchedEffect(fab.offset.value) { onFabOffset(fab.offset.value) }
     val snapshot by produceState<VmListRows?>(null, devices, order) {
         value = withContext(Dispatchers.Default) {
             synchronized(projection) { VmListRows("", order, projection.visible(devices, order, "")) }
@@ -240,7 +246,10 @@ fun VmListPage(
     ) { padding ->
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize().then(backdrop?.let { Modifier.layerBackdrop(it) } ?: Modifier),
+            modifier = Modifier
+                .fillMaxSize()
+                .then(backdrop?.let { Modifier.layerBackdrop(it) } ?: Modifier)
+                .nestedScroll(fab.connection),
             contentPadding = PaddingValues(
                 top = padding.calculateTopPadding(),
                 bottom = outerPadding.calculateBottomPadding() + 88.dp,

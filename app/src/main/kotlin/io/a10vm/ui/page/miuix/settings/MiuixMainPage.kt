@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -34,6 +35,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.a10vm.ui.icons.AppIcons
@@ -42,6 +46,7 @@ import io.a10vm.ui.library.FloatingBottomBarMode
 import io.a10vm.ui.navigation.LocalNavigator
 import io.a10vm.ui.navigation.MainPagerState
 import io.a10vm.ui.navigation.Route
+import io.a10vm.ui.page.main.widget.setting.ScrollAwayFabState
 import io.a10vm.ui.page.miuix.vm.MiuixVmListPage
 import io.a10vm.ui.page.miuix.settings.home.MiuixHomePage
 import io.a10vm.ui.page.miuix.settings.history.MiuixHistoryPage
@@ -128,6 +133,8 @@ fun MiuixMainCompactLayout(
     onNavigateToVms: () -> Unit,
 ) {
     val navigator = LocalNavigator.current
+    // 虚拟机列表把"该收起了"折算成位移写进这里，按钮仍在壳里，Tab 切换的显隐照旧。
+    val vmFab = remember { ScrollAwayFabState() }
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -186,7 +193,9 @@ fun MiuixMainCompactLayout(
                 exit = scaleOut(),
             ) {
                 FloatingActionButton(
-                    modifier = Modifier.padding(end = 16.dp),
+                    modifier = Modifier
+                        .offset { IntOffset(0, vmFab.offset.roundToPx()) }
+                        .padding(end = 16.dp),
                     containerColor = if (MiuixTheme.isDynamicColor) {
                         MiuixTheme.colorScheme.primary
                     } else {
@@ -220,6 +229,7 @@ fun MiuixMainCompactLayout(
             floatingBackdrop = floatingBackdrop,
             miuixBackdrop = miuixBackdrop,
             onNavigateToVms = onNavigateToVms,
+            onVmFabOffset = { vmFab.offset = it },
         )
     }
 }
@@ -320,6 +330,7 @@ private fun MiuixMainWideContent(
     contentWindowInsets: WindowInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout),
 ) {
     val navigator = LocalNavigator.current
+    val vmFab = remember { ScrollAwayFabState() }
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         contentWindowInsets = contentWindowInsets,
@@ -343,7 +354,9 @@ private fun MiuixMainWideContent(
                 exit = scaleOut(),
             ) {
                 FloatingActionButton(
-                    modifier = Modifier.padding(end = 16.dp),
+                    modifier = Modifier
+                        .offset { IntOffset(0, vmFab.offset.roundToPx()) }
+                        .padding(end = 16.dp),
                     containerColor = if (MiuixTheme.isDynamicColor) {
                         MiuixTheme.colorScheme.primary
                     } else {
@@ -377,6 +390,7 @@ private fun MiuixMainWideContent(
             floatingBackdrop = floatingBackdrop,
             miuixBackdrop = miuixBackdrop,
             onNavigateToVms = onNavigateToVms,
+            onVmFabOffset = { vmFab.offset = it },
         )
     }
 }
@@ -400,6 +414,7 @@ private fun MiuixMainPagerContent(
     floatingBackdrop: MiuixLayerBackdrop?,
     miuixBackdrop: MiuixLayerBackdrop?,
     onNavigateToVms: () -> Unit,
+    onVmFabOffset: (Dp) -> Unit,
 ) {
     HorizontalPager(
         state = mainPagerState.pagerState,
@@ -432,6 +447,7 @@ private fun MiuixMainPagerContent(
                 title = navigationItems[page].label,
                 outerPadding = outerPadding,
                 snackbarHostState = snackbarHostState,
+                onFabOffset = onVmFabOffset,
             )
 
             2 -> MiuixHistoryPage(

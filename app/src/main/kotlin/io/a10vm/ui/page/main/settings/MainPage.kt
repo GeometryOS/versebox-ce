@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -45,6 +46,7 @@ import androidx.compose.material3.WideNavigationRailItem
 import androidx.compose.material3.WideNavigationRailValue
 import androidx.compose.material3.rememberWideNavigationRailState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,6 +54,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.a10vm.ui.icons.AppIcons
@@ -66,6 +70,7 @@ import io.a10vm.ui.page.main.settings.history.HistoryPage
 import io.a10vm.ui.page.main.settings.home.HomePage
 import io.a10vm.ui.page.main.settings.preferred.PreferredPage
 import io.a10vm.ui.page.main.vm.VmListPage
+import io.a10vm.ui.page.main.widget.setting.ScrollAwayFabState
 import io.a10vm.ui.theme.verseBoxMaterial3BlurEffect
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.blur.LayerBackdrop
@@ -93,6 +98,7 @@ fun Material3MainCompactLayout(
     onNavigateToVms: () -> Unit,
 ) {
     val navigator = LocalNavigator.current
+    val vmFab = remember { ScrollAwayFabState() }
     val navigationWindowInsets = WindowInsets.safeDrawing.only(
         WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom,
     )
@@ -130,7 +136,9 @@ fun Material3MainCompactLayout(
                 exit = scaleOut(),
             ) {
                 FloatingActionButton(
-                    modifier = Modifier.padding(end = 16.dp),
+                    modifier = Modifier
+                        .offset { IntOffset(0, vmFab.offset.roundToPx()) }
+                        .padding(end = 16.dp),
                     containerColor = MaterialTheme.colorScheme.primaryContainer,
                     contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                     onClick = { navigator.push(Route.CreateVm()) },
@@ -152,6 +160,7 @@ fun Material3MainCompactLayout(
             outerPadding = paddingValues,
             onNavigateToVms = onNavigateToVms,
             sharedBackdrop = null,
+            onVmFabOffset = { vmFab.offset = it },
         )
     }
 }
@@ -196,6 +205,8 @@ fun Material3MainWideScreenLayout(
                 useBlur = useBlur,
                 outerPadding = paddingValues,
                 onNavigateToVms = onNavigateToVms,
+                // 宽屏分支没有悬浮加号，位移没有接收方。
+                onVmFabOffset = {},
             )
         }
     } else {
@@ -221,6 +232,7 @@ fun Material3MainWideScreenLayout(
                 useBlur = useBlur,
                 outerPadding = PaddingValues(0.dp),
                 onNavigateToVms = onNavigateToVms,
+                onVmFabOffset = {},
             )
         }
     }
@@ -289,6 +301,7 @@ private fun Material3MainPagerContent(
     useBlur: Boolean,
     outerPadding: PaddingValues,
     onNavigateToVms: () -> Unit,
+    onVmFabOffset: (Dp) -> Unit,
 ) {
     HorizontalPager(
         state = mainPagerState.pagerState,
@@ -311,6 +324,7 @@ private fun Material3MainPagerContent(
                 title = tabs[page].label,
                 outerPadding = outerPadding,
                 sharedBackdrop = sharedBackdrop,
+                onFabOffset = onVmFabOffset,
             )
 
             2 -> HistoryPage(

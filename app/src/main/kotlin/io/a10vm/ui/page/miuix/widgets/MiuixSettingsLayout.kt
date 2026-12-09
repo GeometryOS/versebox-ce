@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Dp
@@ -37,7 +38,9 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardColors
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
+import top.yukonga.miuix.kmp.basic.PullToRefresh
 import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.rememberPullToRefreshState
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.SmallTitleDefaults
 import top.yukonga.miuix.kmp.basic.TopAppBar
@@ -69,6 +72,9 @@ import top.yukonga.miuix.kmp.utils.scrollEndHaptic
  * - [miuixSection]：一个分类（可选 SmallTitle + 一张 Card）
  * - [miuixCardInset]：页面里的特殊卡片（如首页状态卡）需要的外边距
  */
+/** 下拉刷新的四个阶段文案：与记录、ROM 等列表页共用同一套措辞。 */
+private val MiuixRefreshTexts = listOf("下拉刷新", "松开刷新", "正在刷新", "刷新完成")
+
 object MiuixListMetrics {
     /** 卡片相对安全区边缘的左右外边距。改这里 = 全应用所有卡片一起改。 */
     val CardInset = 12.dp
@@ -100,6 +106,9 @@ private val TitleInsideMargin = PaddingValues(
  * @param floatingActionButton / @param snackbarHost 透传给 miuix Scaffold。
  * @param closeButton 左上角用「关闭 ×」而不是返回箭头（表单页用，配合 unsaved-changes 拦截）。
  * @param imePadding 表单页把 Scaffold 垫到键盘上方（`Modifier.imePadding()`）。
+ * @param fabScrollConnection 随滚动收起的悬浮按钮所需的滚动连接；按钮在列表外，连接必须挂在骨架的列表上。
+ * @param isRefreshing 下拉刷新指示器是否正在转：只有传了 [onRefresh] 才有意义。
+ * @param onRefresh 非空时给列表套上 miuix 的下拉刷新容器；空表示本页不需要下拉刷新。
  * @param content 列表内容，用 [miuixSection] / [miuixCardInset] 写。
  */
 @Composable
@@ -122,6 +131,9 @@ fun MiuixSettingsScaffold(
      * 其余页面用默认值即可。**不要在页面里另建一个 LazyColumn**——那会绕开骨架的内距规则。
      */
     listState: LazyListState = rememberLazyListState(),
+    isRefreshing: Boolean = false,
+    onRefresh: (() -> Unit)? = null,
+    fabScrollConnection: NestedScrollConnection? = null,
     content: LazyListScope.() -> Unit,
 ) {
     val navigator = LocalNavigator.current
@@ -159,32 +171,47 @@ fun MiuixSettingsScaffold(
         snackbarHost = snackbarHost,
         bottomBar = bottomBar,
     ) { paddingValues ->
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .fillMaxSize()
-                .then(backdrop?.let { Modifier.layerBackdrop(it) } ?: Modifier)
-                .scrollEndHaptic()
-                .overScrollVertical()
-                .nestedScroll(scrollBehavior.nestedScrollConnection),
-            // 横向只留安全区，绝不再 +12：12dp 由卡片自己承担（见 MiuixListMetrics.CardInset）。
-            contentPadding = PaddingValues(
-                start = horizontalInsets.calculateStartPadding(layoutDirection),
-                top = paddingValues.calculateTopPadding() + MiuixListMetrics.SectionGap,
-                end = horizontalInsets.calculateEndPadding(layoutDirection),
-                // 底部内边距与主题设置页保持同一条规则：
-                //  - Pager 里的页面传了 outerPadding（外层底栏高度已经含导航栏），直接用，别重复叠加；
-                //  - 独立路由页没有外层底栏，用本 Scaffold 的 systemBars 底部内边距，
-                //    否则最后一行会被导航栏盖住（这就是之前子页面被遮的原因）。
-                bottom = (
-                    outerPadding.calculateBottomPadding().takeIf { it > 0.dp }
-                        ?: paddingValues.calculateBottomPadding()
-                    ) + bottomContentPadding,
-            ),
-            verticalArrangement = Arrangement.spacedBy(MiuixListMetrics.SectionGap),
-            overscrollEffect = null,
-            content = content,
-        )
+        val list: @Composable () -> Unit = {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(backdrop?.let { Modifier.layerBackdrop(it) } ?: Modifier)
+                    .scrollEndHaptic()
+                    .overScrollVertical()
+                    .nestedScroll(scrollBehavior.nestedScrollConnection)
+                    .then(fabScrollConnection?.let { Modifier.nestedScroll(it) } ?: Modifier),
+                // 横向只留安全区，绝不再 +12：12dp 由卡片自己承担（见 MiuixListMetrics.CardInset）。
+                contentPadding = PaddingValues(
+                    start = horizontalInsets.calculateStartPadding(layoutDirection),
+                    top = paddingValues.calculateTopPadding() + MiuixListMetrics.SectionGap,
+                    end = horizontalInsets.calculateEndPadding(layoutDirection),
+                    // 底部内边距与主题设置页保持同一条规则：
+                    //  - Pager 里的页面传了 outerPadding（外层底栏高度已经含导航栏），直接用，别重复叠加；
+                    //  - 独立路由页没有外层底栏，用本 Scaffold 的 systemBars 底部内边距，
+                    //    否则最后一行会被导航栏盖住（这就是之前子页面被遮的原因）。
+                    bottom = (
+                        outerPadding.calculateBottomPadding().takeIf { it > 0.dp }
+                            ?: paddingValues.calculateBottomPadding()
+                        ) + bottomContentPadding,
+                ),
+                verticalArrangement = Arrangement.spacedBy(MiuixListMetrics.SectionGap),
+                overscrollEffect = null,
+                content = content,
+            )
+        }
+        if (onRefresh != null) {
+            PullToRefresh(
+                isRefreshing = isRefreshing,
+                onRefresh = onRefresh,
+                pullToRefreshState = rememberPullToRefreshState(),
+                topAppBarScrollBehavior = scrollBehavior,
+                contentPadding = PaddingValues(top = paddingValues.calculateTopPadding()),
+                refreshTexts = MiuixRefreshTexts,
+            ) { list() }
+        } else {
+            list()
+        }
     }
 }
 

@@ -31,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.max
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -43,6 +44,7 @@ import io.a10vm.ui.navigation.Route
 import io.a10vm.ui.page.miuix.widgets.MiuixBadge
 import io.a10vm.ui.page.miuix.widgets.MiuixConfirmDialog
 import io.a10vm.ui.page.miuix.widgets.MiuixListMetrics
+import io.a10vm.ui.page.main.widget.setting.rememberScrollAwareFab
 import io.a10vm.ui.page.miuix.widgets.MiuixSettingsScaffold
 import io.a10vm.ui.page.miuix.widgets.miuixCardInset
 import io.a10vm.ui.page.miuix.widgets.miuixSection
@@ -97,6 +99,8 @@ fun MiuixVmListPage(
     title: String,
     outerPadding: PaddingValues = PaddingValues(),
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
+    /** 加号在主壳里：本页只把"该收起多少"交回去，按钮的显隐仍由主壳管。 */
+    onFabOffset: (Dp) -> Unit = {},
 ) {
     val navigator = LocalNavigator.current
     val context = LocalContext.current
@@ -128,6 +132,9 @@ fun MiuixVmListPage(
     val runtimes by appState.runtimes.collectAsStateWithLifecycle()
     val devicesLoaded by appState.devicesLoaded.collectAsStateWithLifecycle()
     val backup = me.kanadex.geometryos.backup.LocalBackup.current
+    // 加号在主壳里，滚动连接必须挂在页面的列表上；把折算出的位移交回主壳。
+    val fab = rememberScrollAwareFab(listState, outerPadding.calculateBottomPadding())
+    LaunchedEffect(fab.offset.value) { onFabOffset(fab.offset.value) }
 
     var renameTarget by remember { mutableStateOf<VmDevice?>(null) }
     var stopTarget by remember { mutableStateOf<VmDevice?>(null) }
@@ -191,6 +198,7 @@ fun MiuixVmListPage(
             enableBlur = enableBlur,
             outerPadding = outerPadding,
             listState = listState,
+            fabScrollConnection = fab.connection,
             belowTopBar = {
                 MiuixVmSearchTopBarField(status = status, onStatusChange = { status = it })
             },
