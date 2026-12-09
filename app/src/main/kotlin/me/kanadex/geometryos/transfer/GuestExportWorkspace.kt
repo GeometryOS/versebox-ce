@@ -17,13 +17,21 @@ import org.json.JSONObject
  * survives a cancelled document picker. Recovery can remove only a named staging task.
  */
 internal class GuestExportWorkspace(context: Context, vmId: String) {
-    private val instance = context.filesDir.toPath().resolve("guest-exports").resolve(instanceKey(vmId))
+    private val instance = context.filesDir.toPath().resolve("guest-exports")
+        .resolve(me.kanadex.geometryos.shared.InstanceKey.of(vmId))
     private val state = instance.resolve("state.json")
 
-    data class Draft(val apps: List<ImportDraft.Source> = emptyList(), val files: List<ImportDraft.Source> = emptyList()) {
+    data class Draft(
+        val apps: List<ImportDraft.Source> = emptyList(),
+        val files: List<ImportDraft.Source> = emptyList(),
+        val folders: List<ImportDraft.Source> = emptyList(),
+    ) {
         val selection: List<GuestExportArchive.Selection> get() =
             apps.map { GuestExportArchive.Selection(GuestExportArchive.Kind.Application, it.key) } +
-                files.map { GuestExportArchive.Selection(GuestExportArchive.Kind.File, it.key) }
+                files.map { GuestExportArchive.Selection(GuestExportArchive.Kind.File, it.key) } +
+                folders.map { GuestExportArchive.Selection(GuestExportArchive.Kind.Folder, it.key) }
+
+        val isEmpty: Boolean get() = apps.isEmpty() && files.isEmpty() && folders.isEmpty()
     }
 
     data class Ready(val record: Long, val artifact: GuestExportArchive.Artifact)
@@ -33,7 +41,12 @@ internal class GuestExportWorkspace(context: Context, vmId: String) {
         validateInstance()
         val data = try { JSONObject(String(Files.readAllBytes(state), Charsets.UTF_8)) }
         catch (_: NoSuchFileException) { return State() }
-        val draft = Draft(data.getJSONArray("apps").objects(::source), data.getJSONArray("files").objects(::source))
+        // folders 是后加的字段：旧草稿没有它，按空列表读，不迁移也不报错。
+        val draft = Draft(
+            data.getJSONArray("apps").objects(::source),
+            data.getJSONArray("files").objects(::source),
+            data.optJSONArray("folders")?.objects(::source).orEmpty(),
+        )
         val ready = data.optJSONObject("ready")?.let(::decodeReady)
         return State(draft, ready)
     }
@@ -41,7 +54,7 @@ internal class GuestExportWorkspace(context: Context, vmId: String) {
     fun updateDraft(draft: Draft) {
         val current = load()
         if (current.draft == draft) return
-        if (draft.selection.isEmpty()) {
+        if (draft.isEmpty) {
             clear()
         } else {
             write(State(draft, current.ready))
@@ -110,7 +123,10 @@ internal class GuestExportWorkspace(context: Context, vmId: String) {
 
     private fun write(value: State) {
         ensureInstance()
-        val data = JSONObject().put("apps", encodeSources(value.draft.apps)).put("files", encodeSources(value.draft.files))
+        val data = JSONObject()
+            .put("apps", encodeSources(value.draft.apps))
+            .put("files", encodeSources(value.draft.files))
+            .put("folders", encodeSources(value.draft.folders))
         value.ready?.let { data.put("ready", encodeReady(it)) }
         val pending = instance.resolve("state.json.new")
         try {
@@ -163,9 +179,6 @@ internal class GuestExportWorkspace(context: Context, vmId: String) {
 
     private companion object {
         fun positive(record: Long): Long = record.also { require(it > 0) }
-
-        fun instanceKey(id: String): String = MessageDigest.getInstance("SHA-256")
-            .digest(id.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 255) }
 
         fun removeTree(path: Path): Boolean {
             if (!Files.exists(path, NOFOLLOW_LINKS)) return false

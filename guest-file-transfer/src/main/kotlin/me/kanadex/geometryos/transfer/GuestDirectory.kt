@@ -46,6 +46,9 @@ class GuestDirectory(instanceRoot: Path, private val subtree: String = "/") {
 
     data class Details(val entry: Entry, val owner: String?, val group: String?, val permissions: Set<PosixFilePermission>?)
 
+    /** [walk] 的结果：可导出的普通文件，与被跳过的链接与特殊文件数量。 */
+    data class Walk(val files: List<Entry>, val skipped: Int)
+
     private data class Resolved(val path: Path, val attributes: BasicFileAttributes)
     private data class Snapshot(val modified: FileTime, val identity: String?, val entries: List<Entry>)
     private val snapshots = object : LinkedHashMap<String, Snapshot>(16, 0.75f, true) {
@@ -114,6 +117,56 @@ class GuestDirectory(instanceRoot: Path, private val subtree: String = "/") {
         val attributes = dir.getFileAttributeView(part, BasicFileAttributeView::class.java, NOFOLLOW_LINKS).readAttributes()
         if (!attributes.isRegularFile) throw AccessDeniedException(part.toString())
         return Channels.newInputStream(dir.newByteChannel(part, setOf(READ, NOFOLLOW_LINKS)))
+    }
+
+    /**
+     * 递归展开一个目录，返回全部普通文件（key 含该目录本身）。
+     *
+     * 只跟随真实目录：符号链接一律跳过并计入 [Walk.skipped]，因为链接可能指向实例外
+     * （路径映射的宿主目录就是这种），跟进去会把宿主内容当成客体内容导出，也可能成环。
+     */
+    fun walk(key: String, limit: Int = MAX_WALK_ENTRIES, checkCancelled: () -> Unit = {}): Walk {
+        val files = ArrayDeque<Entry>()
+        val pending = ArrayDeque<String>().apply { add(key) }
+        var skipped = 0
+        while (pending.isNotEmpty()) {
+            checkCancelled()
+            val current = pending.removeFirst()
+            // 打不开的子目录只跳过这一支：一个坏目录不该让整次导出失败。
+            val children = try { list(current) } catch (_: java.io.IOException) { skipped++; continue }
+            for (entry in children) {
+                if (entry.link != null) {
+                    skipped++
+                    continue
+                }
+                when (entry.kind) {
+                    Kind.Directory -> pending.addLast(entry.key)
+                    Kind.Regular -> {
+                        if (files.size >= limit) throw IllegalStateException("文件夹内容超过 " + limit + " 项，请分开选择")
+                        files.addLast(entry)
+                    }
+                    else -> skipped++
+                }
+            }
+        }
+        return Walk(files.sortedWith(compareBy<Entry> { it.key.lowercase(Locale.ROOT) }.thenBy { it.key }), skipped)
+    }
+
+    /** 相对 key 的最后一段就是条目名。 */
+    fun nameOf(key: String): String = key.substringAfterLast('/')
+
+    /** 在当前目录下新建一个子目录，返回它的 key；重名直接拒绝，不做静默改名。 */
+    fun createDirectory(key: String, name: String): String {
+        val trimmed = name.trim()
+        require(trimmed.isNotEmpty() && trimmed != "." && trimmed != ".." &&
+            '/' !in trimmed && '\\' !in trimmed && '\u0000' !in trimmed && trimmed.length <= 255) { "文件夹名称不合法" }
+        val parent = scoped(key)
+        if (!parent.attributes.isDirectory) throw NotDirectoryException(key)
+        val child = parent.path.resolve(trimmed)
+        if (Files.exists(child, NOFOLLOW_LINKS)) throw AccessDeniedException(trimmed, null, "同名项目已存在")
+        Files.createDirectory(child)
+        invalidate()
+        return if (key.isEmpty()) trimmed else key + "/" + trimmed
     }
 
     fun packageFile(guestPath: String): Path {
@@ -204,6 +257,10 @@ class GuestDirectory(instanceRoot: Path, private val subtree: String = "/") {
         return key.split('/').also { segments ->
             require(segments.all { it.isNotEmpty() && it != "." && it != ".." && '\\' !in it && '\u0000' !in it && ':' !in it })
         }
+    }
+    private companion object {
+        /** 一次递归展开的上限。超过就要求用户分开选择，避免一次导出把内存撑爆。 */
+        const val MAX_WALK_ENTRIES = 20_000
     }
 }
 

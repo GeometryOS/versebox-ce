@@ -10,6 +10,7 @@ import io.a10vm.records.RecordStatus
 import io.a10vm.runtime.NativeGraphicsSession
 import io.a10vm.runtime.VmDevice
 import me.kanadex.geometryos.audit.android.ActiveRecordTasks
+import me.kanadex.geometryos.file.GuestFileSelection
 import java.util.concurrent.CancellationException
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -28,6 +29,25 @@ internal class GuestExportOperation(
     )
 
     fun draft(): GuestExportWorkspace.Draft = workspace.load().draft
+
+    /** 选择器读写草稿的唯一入口：文件与文件夹分别保存，键就是客体里的绝对路径。 */
+    fun selection(): GuestFileSelection {
+        val draft = draft()
+        return GuestFileSelection.of(draft.files.map { it.key }, draft.folders.map { it.key })
+    }
+
+    fun applySelection(selection: GuestFileSelection) {
+        val current = draft()
+        val files = selection.files.map { key ->
+            current.files.firstOrNull { it.key == key } ?: ImportDraft.Source(key, key.substringAfterLast('/'))
+        }
+        val folders = selection.folders.map { key ->
+            current.folders.firstOrNull { it.key == key } ?: ImportDraft.Source(key, key.substringAfterLast('/'))
+        }
+        updateDraft(current.copy(files = files, folders = folders))
+    }
+
+    fun createDirectory(key: String, name: String): String = directoryProvider().createDirectory(key, name)
 
     fun updateDraft(draft: GuestExportWorkspace.Draft) {
         val current = workspace.load().draft
@@ -85,7 +105,10 @@ internal class GuestExportOperation(
                     val id = begin(if (key == null) RecordKind.EXPORT_GUEST_FILES else RecordKind.EXPORT_GUEST_APP)
                     records[key] = id
                     handles += ActiveRecordTasks.register(id) { groupCancelled.set(true) }
-                    event(id, "selected", if (key == null) "已选择 " + entries.size + " 个文件" else key.key)
+                    event(id, "selected", if (key == null) {
+                        "已选择 " + entries.count { it.kind == GuestExportArchive.Kind.File } + " 个文件、" +
+                            entries.count { it.kind == GuestExportArchive.Kind.Folder } + " 个文件夹"
+                    } else key.key)
                 }
                 val root = session.guestRoot().toPath()
                 val catalog = if (state.draft.apps.isEmpty()) emptyMap() else apps(session).associateBy { it.source.key }
@@ -114,6 +137,11 @@ internal class GuestExportOperation(
                             }
                         }.orEmpty()
                         GuestExportArchive.Kind.File -> listOf(GuestExportArchive.Source(key.key) { checkNotNull(storage).open(key.key) })
+                        // 文件夹按整棵子树展开：保留文件夹自身的名字与内部结构，任何情况下都不走单文件直出。
+                        GuestExportArchive.Kind.Folder -> checkNotNull(storage).walk(key.key, checkCancelled = ::checkBatch)
+                            .files.map { entry ->
+                                GuestExportArchive.Source(entry.key) { checkNotNull(storage).open(entry.key) }
+                            }
                     }
                 }, state.ready?.artifact, checkCancelled = ::checkBatch) { step ->
                     progress(step)

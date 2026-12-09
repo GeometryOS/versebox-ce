@@ -19,7 +19,8 @@ import java.util.zip.ZipOutputStream
  * current set of readable sources are separate, so disappearance never edits a draft.
  */
 class GuestExportArchive {
-    enum class Kind(val directory: String) { Application("apps"), File("files") }
+    /** 目录名前缀决定归档里的根目录；文件夹展开后的条目也放在 files 下并保留相对结构。 */
+    enum class Kind(val directory: String) { Application("apps"), File("files"), Folder("files") }
 
     data class Selection(val kind: Kind, val key: String)
 
@@ -68,7 +69,8 @@ class GuestExportArchive {
             val reserved = mutableListOf<String>()
             for ((_, source) in group) {
                 index++
-                val entry = uniqueEntry(key.kind, source.entry, occupied, assignedDirs, key.key)
+                // 同一个客体路径可能既被单独选中、又落在选中的文件夹里：只打包一次，不判失败。
+                val entry = uniqueEntry(key.kind, source.entry, occupied, assignedDirs, key.key) ?: continue
                 reserved += entry
                 val digest = try {
                     source.open().use { input ->
@@ -95,7 +97,8 @@ class GuestExportArchive {
             return previous
         }
 
-        val single = verified.singleOrNull()?.first
+        // 只有一个"普通文件"才按原名直接输出；选中的是文件夹时，哪怕里面只有一个文件也要归档。
+        val single = verified.singleOrNull()?.first?.takeIf { it.selection.kind == Kind.File }
         val name = single?.entry?.substringAfterLast('/') ?: "${safeName(vmName, "虚拟机")}_output_${timestamp.format(now)}.zip"
         val artifact = directory.resolve("output")
         val temporary = Files.createTempFile(directory, "export-", ".part")
@@ -105,8 +108,9 @@ class GuestExportArchive {
                     copyChecked(verified.single(), output, Phase.Copying, 1, 1, checkCancelled, progress)
                 } else {
                     ZipOutputStream(output).use { zip ->
-                        for (folder in Kind.entries) {
-                            zip.putNextEntry(stored(folder.directory + "/", 0, 0, now))
+                        // 文件与文件夹都落在 files/ 下：目录头按目录名去重，避免重复条目。
+                        for (directory in Kind.entries.map { it.directory }.distinct()) {
+                            zip.putNextEntry(stored(directory + "/", 0, 0, now))
                             zip.closeEntry()
                         }
                         verified.forEachIndexed { item, input ->
@@ -201,7 +205,7 @@ class GuestExportArchive {
     private fun uniqueEntry(
         kind: Kind, entry: String, occupied: MutableSet<String>,
         dirs: MutableMap<String, String>, group: String,
-    ): String {
+    ): String? {
         val parts = entry.split('/')
         require(parts.all { it.isNotEmpty() && it != "." && it != ".." && '\\' !in it && '\u0000' !in it })
         require(kind != Kind.Application || parts.size <= 2)
@@ -213,7 +217,7 @@ class GuestExportArchive {
         }
         val original = kind.directory + "/" + entry
         if (occupied.add(original)) return original
-        check(kind == Kind.Application) { "同一个客体路径被重复解析：$entry" }
+        if (kind != Kind.Application) return null
         val stem = original.removeSuffix(".APK")
         for (suffix in 2..10_000) {
             val candidate = "$stem ($suffix).APK"

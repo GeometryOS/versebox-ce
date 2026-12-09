@@ -77,6 +77,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
 import io.a10vm.runtime.VmService
+import me.kanadex.geometryos.file.GuestPickerSlot
 import io.a10vm.ui.icons.AppIcons
 import io.a10vm.ui.icons.AppMiuixIcons
 import io.a10vm.ui.library.FloatingBottomBarMode
@@ -119,7 +120,6 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.PressFeedbackType
 
 private val ExportTitle = "导出到宿主机"
-private val PickFilesTitle = "选择要导出的文件"
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -270,9 +270,11 @@ internal fun GuestExportScreen(id: String, miuix: Boolean, blur: Boolean) {
                 MiuixCard(Modifier.miuixCardInset().animateItem(), pressFeedbackType = PressFeedbackType.Sink) {
                     BasicComponent(
                         title = "选择虚拟机文件",
-                        summary = selectionSummary(draft.files.size),
+                        summary = selectionSummary(draft.files.size + draft.folders.size),
                         enabled = !busy,
-                        onClick = { navigator.push(Route.VmExportFiles(id)) },
+                        onClick = {
+                            navigator.push(Route.GuestFilePicker(id, GuestPickerSlot.ExportDraft.name, files = true, folders = true, single = false))
+                        },
                     )
                 }
             }
@@ -301,6 +303,9 @@ internal fun GuestExportScreen(id: String, miuix: Boolean, blur: Boolean) {
                     ) {
                         Column {
                             draft.files.forEach { row -> BasicComponent(title = row.label, summary = row.key) }
+                            draft.folders.forEach { row ->
+                                BasicComponent(title = row.label, summary = "文件夹 · " + row.key)
+                            }
                         }
                     }
                 }
@@ -337,7 +342,10 @@ internal fun GuestExportScreen(id: String, miuix: Boolean, blur: Boolean) {
                 scope.launch { uiState.setFiles(next.files) }
             },
             progressText = progressText, onExport = export, onPickApps = { navigator.push(Route.VmAppPicker(id, export = true)) },
-            onPickFiles = { navigator.push(Route.VmExportFiles(id)) }, onClear = { clearConfirm = true },
+            onPickFiles = {
+                navigator.push(Route.GuestFilePicker(id, GuestPickerSlot.ExportDraft.name, files = true, folders = true, single = false))
+            },
+            onClear = { clearConfirm = true },
             onBack = { navigator.pop() },
         )
         if (clearConfirm) AlertDialog(
@@ -462,7 +470,7 @@ private fun MaterialExportScreen(
                         item {
                             BaseWidget(
                                 title = "选择虚拟机文件",
-                                description = selectionSummary(draft.files.size),
+                                description = selectionSummary(draft.files.size + draft.folders.size),
                                 enabled = !busy,
                                 onClick = onPickFiles,
                             )
@@ -493,6 +501,11 @@ private fun MaterialExportScreen(
                                 BaseWidget(title = row.label, description = row.key)
                             }
                         }
+                        draft.folders.forEach { row ->
+                            item(animatedVisibility = expansion.files) {
+                                BaseWidget(title = row.label, description = "文件夹 · " + row.key)
+                            }
+                        }
                     }
                 }
                 item(key = "clear") {
@@ -514,445 +527,9 @@ private fun MaterialExportScreen(
         }
     }
 }
-@Composable
-internal fun GuestExportFilePicker(id: String, miuix: Boolean, blur: Boolean, floating: Boolean) {
-    val navigator = LocalNavigator.current
-    val scope = rememberCoroutineScope()
-    var path by remember(id) { mutableStateOf("") }
-    var rows by remember(id) { mutableStateOf<List<GuestDirectory.Entry>?>(null) }
-    var draft by remember(id) { mutableStateOf(GuestExportWorkspace.Draft()) }
-    var error by remember(id) { mutableStateOf<String?>(null) }
-    var initialized by remember(id) { mutableStateOf(false) }
-    var saving by remember(id) { mutableStateOf(false) }
-    var confirmClear by remember(id) { mutableStateOf(false) }
-
-    fun load(value: String) {
-        if (saving) return
-        path = value
-        rows = null
-        error = null
-        scope.launch {
-            try {
-                val data = VmService.guestExport(id) { operation, _ -> operation.directory(value) to operation.draft() }
-                if (path == value) {
-                    if (!initialized) draft = data.second
-                    initialized = true
-                    rows = data.first
-                }
-            } catch (failure: Exception) {
-                if (path == value) {
-                    error = failure.message ?: "读取目录失败"
-                    rows = emptyList()
-                }
-            }
-        }
-    }
-    LaunchedEffect(id) { load("") }
-
-    val toggle: (GuestDirectory.Entry) -> Unit = { entry ->
-        val files = draft.files.toMutableList()
-        val index = files.indexOfFirst { it.key == entry.key }
-        if (index >= 0) files.removeAt(index) else files.add(ImportDraft.Source(entry.key, entry.name))
-        draft = draft.copy(files = files)
-    }
-    val confirm: () -> Unit = {
-        if (initialized && !saving) {
-            saving = true
-            val files = draft.files
-            scope.launch {
-                try {
-                    VmService.guestExport(id) { operation, _ -> operation.updateDraft(operation.draft().copy(files = files)) }
-                    navigator.pop()
-                } catch (failure: Exception) {
-                    error = failure.message ?: "保存文件选择失败"
-                    saving = false
-                }
-            }
-        }
-    }
-    val backdrop = if (miuix) rememberMiuixBlurBackdrop(blur) else rememberMaterial3BlurBackdrop(blur)
-    val go: (String) -> Unit = { load(it) }
-
-    if (miuix) {
-        MiuixSettingsScaffold(
-            title = PickFilesTitle,
-            enableBlur = blur,
-            closeButton = true,
-            sharedBackdrop = backdrop,
-            bottomContentPadding = 12.dp,
-            topBarActions = {
-                MiuixIconButton(onClick = confirm, enabled = initialized && !saving) {
-                    MiuixIcon(
-                        AppMiuixIcons.Ok,
-                        "确认",
-                        tint = if (initialized && !saving) MiuixTheme.colorScheme.onSurface else MiuixTheme.colorScheme.disabledOnSurface,
-                    )
-                }
-            },
-            belowTopBar = { GuestBreadcrumbs(path, miuix = true, onNavigate = go) },
-            bottomBar = {
-                GuestSelectionBar(
-                    miuix = true, floating = floating, blur = blur, backdrop = backdrop,
-                    count = draft.files.size, canClear = draft.files.isNotEmpty() && !saving,
-                    onClear = { confirmClear = true },
-                )
-            },
-        ) {
-            val content = rows
-            when {
-                content == null -> item { MiuixPageLoading("正在读取文件…", Modifier.fillParentMaxSize()) }
-                content.isEmpty() -> item { BasicComponent(title = error ?: "此文件夹为空") }
-                else -> itemsIndexed(content, key = { _, entry -> entry.key }) { _, entry ->
-                    val selected = draft.files.any { it.key == entry.key }
-                        if (entry.kind == GuestDirectory.Kind.Directory) {
-                            MiuixCard(
-                                modifier = Modifier.miuixCardInset(),
-                                pressFeedbackType = PressFeedbackType.Sink,
-                            ) {
-                                ArrowPreference(
-                                    title = entry.name,
-                                    summary = entry.listingSummary(),
-                                    startAction = { entry.miuixListingIcon() },
-                                    insideMargin = BasicComponentDefaults.InsideMargin,
-                                    onClick = { if (entry.kind != GuestDirectory.Kind.Unavailable) load(entry.key) },
-                                )
-                            }
-                        } else {
-                            MiuixCard(
-                                modifier = Modifier.miuixCardInset(),
-                                onClick = { if (entry.kind == GuestDirectory.Kind.Regular) toggle(entry) },
-                                pressFeedbackType = PressFeedbackType.Sink,
-                                showIndication = true,
-                            ) {
-                                BasicComponent(
-                                    title = entry.name,
-                                    summary = entry.listingSummary(),
-                                    titleColor = BasicComponentDefaults.titleColor(
-                                        color = if (selected) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface,
-                                    ),
-                                    startAction = { entry.miuixListingIcon() },
-                                    endActions = {
-                                        if (selected) MiuixIcon(AppMiuixIcons.Ok, "已选择", tint = MiuixTheme.colorScheme.primary)
-                                    },
-                                )
-                            }
-                        }
-                }
-            }
-        }
-        MiuixConfirmDialog(
-            confirmClear, "清空文件选择", "清空这台虚拟机的文件选择？", "清空",
-            { confirmClear = false; draft = draft.copy(files = emptyList()) }, { confirmClear = false },
-        )
-    } else {
-        MaterialFilePicker(
-            path = path, rows = rows, error = error, draft = draft, blur = blur, floating = floating,
-            initialized = initialized, saving = saving, backdrop = backdrop,
-            onNavigate = go, onToggle = toggle, onConfirm = confirm,
-            onClear = { confirmClear = true }, onBack = { navigator.pop() },
-        )
-        if (confirmClear) AlertDialog(
-            onDismissRequest = { confirmClear = false },
-            title = { Text("清空文件选择") },
-            text = { Text("清空这台虚拟机的文件选择？") },
-            confirmButton = { TextButton(onClick = { confirmClear = false; draft = draft.copy(files = emptyList()) }) { Text("清空") } },
-            dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("取消") } },
-        )
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun MaterialFilePicker(
-    path: String,
-    rows: List<GuestDirectory.Entry>?,
-    error: String?,
-    draft: GuestExportWorkspace.Draft,
-    blur: Boolean,
-    floating: Boolean,
-    initialized: Boolean,
-    saving: Boolean,
-    backdrop: LayerBackdrop?,
-    onNavigate: (String) -> Unit,
-    onToggle: (GuestDirectory.Entry) -> Unit,
-    onConfirm: () -> Unit,
-    onClear: () -> Unit,
-    onBack: () -> Unit,
-) {
-    val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
-    val listState = rememberLazyListState()
-    Scaffold(
-        modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        topBar = {
-            Column(
-                modifier = Modifier
-                    .verseBoxMaterial3BlurEffect(backdrop)
-                    .background(backdrop.getMaterial3AppBarColor()),
-            ) {
-                LargeFlexibleTopAppBar(
-                    windowInsets = TopAppBarDefaults.windowInsets.add(WindowInsets(left = 12.dp)),
-                    title = { Text(PickFilesTitle) },
-                    scrollBehavior = scroll,
-                    navigationIcon = { Row { ExpressiveBackButton { onBack() }; Spacer(Modifier.size(16.dp)) } },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = Color.Transparent,
-                        titleContentColor = MaterialTheme.colorScheme.onBackground,
-                        scrolledContainerColor = Color.Transparent,
-                    ),
-                )
-                GuestBreadcrumbs(path, miuix = false, onNavigate = onNavigate)
-            }
-        },
-        bottomBar = {
-            GuestSelectionBar(
-                miuix = false, floating = floating, blur = blur, backdrop = backdrop,
-                count = draft.files.size, canClear = draft.files.isNotEmpty() && !saving,
-                onClear = onClear,
-            )
-        },
-        floatingActionButton = {
-            if (initialized && !saving) SmallExtendedFloatingActionButton(
-                icon = { Icon(AppIcons.Check, null) },
-                text = { Text("确认") },
-                onClick = onConfirm,
-            )
-        },
-    ) { padding ->
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize().then(backdrop?.let { Modifier.layerBackdrop(it) } ?: Modifier),
-            contentPadding = padding + PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            val content = rows
-            when {
-                content == null -> item { PageLoadingIndicator("正在读取文件…", Modifier.fillParentMaxSize()) }
-                content.isEmpty() -> item { Text(error ?: "此文件夹为空", Modifier.padding(16.dp)) }
-                else -> itemsIndexed(content, key = { _, entry -> entry.key }) { index, entry ->
-                    val selected = draft.files.any { it.key == entry.key }
-                    val shape = when {
-                        content.size == 1 -> singleShape
-                        index == 0 -> topShape
-                        index == content.lastIndex -> bottomShape
-                        else -> middleShape
-                    }
-                    Card(
-                        onClick = {
-                            if (entry.kind == GuestDirectory.Kind.Directory) onNavigate(entry.key)
-                            else if (entry.kind == GuestDirectory.Kind.Regular) onToggle(entry)
-                        },
-                        modifier = Modifier.animateItem(),
-                        shape = shape,
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceBright),
-                    ) {
-                        ListItem(
-                            leadingContent = { Icon(entry.listingIcon(), null) },
-                            headlineContent = {
-                                Text(
-                                    text = entry.name,
-                                    color = if (selected) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.onSurface,
-                                )
-                            },
-                            supportingContent = { Text(entry.listingSummary()) },
-                            trailingContent = {
-                                if (entry.kind == GuestDirectory.Kind.Directory) {
-                                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null)
-                                } else if (selected) {
-                                    Icon(AppIcons.Check, "已选择", tint = MaterialTheme.colorScheme.primary)
-                                }
-                            },
-                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-/** 目录指示器：与其它页面一样由库的滚动容器承载，只负责导航，不做装饰。 */
-@Composable
-private fun GuestBreadcrumbs(path: String, miuix: Boolean, onNavigate: (String) -> Unit) {
-    val parts = path.split('/').filter(String::isNotBlank)
-    val items = buildList {
-        add("" to "内部存储")
-        parts.indices.forEach { index ->
-            add(parts.take(index + 1).joinToString("/") to parts[index])
-        }
-    }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(start = if (miuix) 28.dp else 16.dp, end = 16.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        items.forEachIndexed { index, item ->
-            if (index > 0) {
-                if (miuix) {
-                    MiuixText("›", style = MiuixTheme.textStyles.body2,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.padding(horizontal = 8.dp))
-                } else {
-                    Text("›", style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 8.dp))
-                }
-            }
-            val current = index == items.lastIndex
-            val click = Modifier.clickable(enabled = !current) { onNavigate(item.first) }
-            if (miuix) {
-                MiuixText(
-                    item.second,
-                    style = MiuixTheme.textStyles.body2,
-                    color = if (current) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    modifier = click,
-                )
-            } else {
-                Text(
-                    item.second,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (current) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary,
-                    modifier = click,
-                )
-            }
-        }
-    }
-}
-
-/** 已选计数与清空：容器沿用首页底栏的同一层级（悬浮或贴底），不另造一套。 */
-@Composable
-private fun GuestSelectionBar(
-    miuix: Boolean,
-    floating: Boolean,
-    blur: Boolean,
-    backdrop: LayerBackdrop?,
-    count: Int,
-    canClear: Boolean,
-    onClear: () -> Unit,
-) {
-    val label = "已选择 " + count + " 个文件"
-    val content: @Composable () -> Unit = {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (miuix) {
-                MiuixText(label, style = MiuixTheme.textStyles.body2,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                top.yukonga.miuix.kmp.basic.Button(onClick = onClear, enabled = canClear) {
-                    MiuixText("清空", color = MiuixTheme.colorScheme.error)
-                }
-            } else {
-                Text(label, style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Button(
-                    onClick = onClear,
-                    enabled = canClear,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.errorContainer,
-                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                    ),
-                ) { Text("清空") }
-            }
-        }
-    }
-    if (floating) {
-        val fallback = rememberLayerBackdrop()
-        val mode = when {
-            backdrop == null -> FloatingBottomBarMode.None
-            miuix && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> FloatingBottomBarMode.LiquidGlass
-            else -> FloatingBottomBarMode.Blur
-        }
-        val color = if (miuix) MiuixTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.surfaceContainer
-        Box(
-            modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Box(
-                modifier = Modifier
-                    .widthIn(max = 420.dp)
-                    .heightIn(min = 64.dp)
-                    .floatingBarSurface(backdrop ?: fallback, mode, color)
-                    .padding(4.dp),
-                contentAlignment = Alignment.Center,
-            ) { content() }
-        }
-    } else if (miuix) {
-        val barColor = if (backdrop != null) Color.Transparent else MiuixTheme.colorScheme.surface
-        Box(
-            modifier = Modifier
-                .then(
-                    if (backdrop != null) {
-                        Modifier.textureBlur(
-                            backdrop = backdrop,
-                            shape = RectangleShape,
-                            blurRadius = 25f,
-                            colors = BlurColors(
-                                blendColors = listOf(
-                                    BlendColorEntry(color = MiuixTheme.colorScheme.surface.copy(alpha = 0.8f)),
-                                ),
-                            ),
-                        )
-                    } else {
-                        Modifier
-                    },
-                )
-                .background(barColor),
-        ) {
-            MiuixNavigationBar(color = barColor) { content() }
-        }
-    } else {
-        ShortNavigationBar { content() }
-    }
-}
 
 private fun selectionSummary(count: Int): String =
     if (count == 0) "未选择" else "已选择 " + count + " 项"
-
-private fun Long.listingTime(): String = java.time.Instant.ofEpochMilli(this)
-    .atZone(java.time.ZoneId.systemDefault())
-    .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
-
-private fun GuestDirectory.Entry.listingSummary(): String {
-    val time = modified?.toMillis()?.let { it.listingTime() } ?: "未知时间"
-    val detail = if (kind == GuestDirectory.Kind.Directory) {
-        childCount?.let { if (it == 0) "空" else it.toString() + "项" } ?: "无法读取"
-    } else {
-        size?.formatSize() ?: "—"
-    }
-    return time + " > " + detail
-}
-
-@Composable
-private fun GuestDirectory.Entry.miuixListingIcon() {
-    val tint = miuixIconTint()
-    if (tint == null) MiuixIcon(listingIcon(), null) else MiuixIcon(listingIcon(), null, tint = tint)
-}
-
-private fun GuestDirectory.Entry.miuixIconTint(): Color? = when {
-    kind == GuestDirectory.Kind.Directory -> Color(0xFFF4C500)
-    listingIcon() == AppIcons.FileImage -> Color(0xFF169DF4)
-    listingIcon() == AppIcons.FileVideo -> Color(0xFF6AC7F2)
-    listingIcon() == AppIcons.FileAudio -> Color(0xFF169DF4)
-    listingIcon() == AppIcons.FileArchive -> Color(0xFF6AC7F2)
-    listingIcon() == AppIcons.FileApk -> Color(0xFF6AC7F2)
-    else -> null
-}
-
-private fun GuestDirectory.Entry.listingIcon(): ImageVector {
-    if (kind == GuestDirectory.Kind.Directory) return AppIcons.Folder
-    return when (name.substringAfterLast('.', "").lowercase()) {
-        "apk" -> AppIcons.FileApk
-        "jpg", "jpeg", "png", "gif", "webp", "bmp", "heic" -> AppIcons.FileImage
-        "mp4", "mkv", "mov", "avi", "webm", "3gp" -> AppIcons.FileVideo
-        "mp3", "flac", "wav", "m4a", "ogg", "aac" -> AppIcons.FileAudio
-        "zip", "7z", "rar", "tar", "gz", "xz" -> AppIcons.FileArchive
-        "txt", "md", "log", "json", "xml", "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx" -> AppIcons.FileDocument
-        else -> AppIcons.File
-    }
-}
 
 private fun GuestExportArchive.Progress.displayText(): String {
     val label = when (phase) {
