@@ -72,8 +72,31 @@ sealed interface Route : NavKey {
     @Serializable
     data class VmExport(val id: String) : Route
 
+    /** 旧入口：导出页的"选择虚拟机文件"。新版走 [GuestFilePicker]，保留它是为了旧返回栈还能反序列化。 */
     @Serializable
     data class VmExportFiles(val id: String) : Route
+
+    /** 路径映射规则列表：管理页「应用与文件」分组进入。 */
+    @Serializable
+    data class PathMapping(val id: String) : Route
+
+    /** 新建（ruleId 为空）或编辑一条路径映射规则。 */
+    @Serializable
+    data class PathMappingEdit(val id: String, val ruleId: String? = null) : Route
+
+    /**
+     * 内建文件选择器。结果写入 [slot] 对应的槽位，选择器本身不判断业务。
+     *
+     * 参数是选择契约的全部：哪台虚拟机、落到哪个槽位、允许选什么、单选还是多选。
+     */
+    @Serializable
+    data class GuestFilePicker(
+        val id: String,
+        val slot: String,
+        val files: Boolean,
+        val folders: Boolean,
+        val single: Boolean,
+    ) : Route
 
     @Serializable
     data class VmAppPicker(val id: String, val export: Boolean = false) : Route

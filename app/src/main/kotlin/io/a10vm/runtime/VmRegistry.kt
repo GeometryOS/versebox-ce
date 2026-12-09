@@ -21,6 +21,7 @@ import me.kanadex.geometryos.backup.BackupVmSettings
 import me.kanadex.geometryos.shared.VmInstanceNamePolicy
 import me.kanadex.geometryos.shared.vmsettings.GuestSetting
 import me.kanadex.geometryos.shared.vmsettings.GuestSettings
+import me.kanadex.geometryos.mapping.PathMappingRule
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -52,10 +53,29 @@ class VmRegistry private constructor(context: Context) {
          *
          * **只许 ALTER TABLE 加列，禁止 DROP / 重建**：虚拟机的数据目录不可再生
          * （`docs/display-settings/05-数据库与统一连接.md` §2）。
+         *
+         * v7：`guest_mappings`——每台虚拟机自己的路径映射规则。独立成表而不是塞进
+         *     `guest_settings`：规则有固定的十条上限与顺序，按行查询比反复解析 JSON 更稳。
          */
-        private const val DB_VERSION = 6
+        private const val DB_VERSION = 7
         private const val TABLE = "vm_instance"
         private const val META = "schema_meta"
+        private const val MAPPINGS = "guest_mappings"
+
+        private fun mappingTable(): String = """
+            CREATE TABLE IF NOT EXISTS $MAPPINGS (
+                id          TEXT    PRIMARY KEY NOT NULL,
+                vm_id       TEXT    NOT NULL,
+                name        TEXT    NOT NULL,
+                host_path   TEXT    NOT NULL,
+                guest_dir   TEXT    NOT NULL,
+                link_name   TEXT    NOT NULL,
+                created_at  INTEGER NOT NULL
+            )
+        """.trimIndent()
+
+        private fun mappingIndex(): String =
+            "CREATE INDEX IF NOT EXISTS idx_guest_mappings_vm ON $MAPPINGS (vm_id, created_at DESC)"
         private const val PREF_MIGRATED = "migrated_from_prefs"
         private const val PREFS = "vm-devices"
         private const val PREFS_KEY = "devices"
@@ -123,11 +143,17 @@ class VmRegistry private constructor(context: Context) {
             )
             db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS idx_vm_instance_name_key ON $TABLE (name_key)")
             db.execSQL("CREATE TABLE IF NOT EXISTS $META (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)")
+            db.execSQL(mappingTable())
+            db.execSQL(mappingIndex())
         }
 
         override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
             // v1 是初始版本。以后加列走 ALTER TABLE，禁止 DROP（数据不可再生）。
             Log.i(TAG, "数据库升级：$oldVersion → $newVersion")
+            if (oldVersion < 7) {
+                db.execSQL(mappingTable())
+                db.execSQL(mappingIndex())
+            }
             if (oldVersion < 2) {
                 // v2：显示模式。默认空串 = 真机分辨率（竖屏），所以老实例不需要回填。
                 db.execSQL("ALTER TABLE $TABLE ADD COLUMN display_mode TEXT NOT NULL DEFAULT ''")
@@ -483,6 +509,102 @@ class VmRegistry private constructor(context: Context) {
             false
         }
     }
+
+    // ------------------------------------------------------------- 路径映射
+
+    /** 每台虚拟机自己的规则，新的在前；别的实例的行永远不会出现在这里。 */
+    fun mappings(vmId: String): List<PathMappingRule> = writeLock.withLock {
+        ensureMigratedLocked()
+        db().query(
+            MAPPINGS,
+            arrayOf("id", "name", "host_path", "guest_dir", "link_name"),
+            "vm_id=?", arrayOf(vmId), null, null, "created_at DESC",
+        ).use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) add(
+                    PathMappingRule(cursor.getString(0), cursor.getString(1), cursor.getString(2), cursor.getString(3), cursor.getString(4))
+                )
+            }
+        }
+    }
+
+    fun createMapping(vmId: String, rule: PathMappingRule, now: Long = System.currentTimeMillis()): Boolean =
+        writeMapping(vmId, rule) { database ->
+            val values = ContentValues().apply {
+                put("id", rule.id)
+                put("vm_id", vmId)
+                put("name", rule.name)
+                put("host_path", rule.hostPath)
+                put("guest_dir", rule.guestDirectory)
+                put("link_name", rule.linkName)
+                put("created_at", now)
+            }
+            check(database.insertOrThrow(MAPPINGS, null, values) != -1L)
+        }
+
+    fun updateMapping(vmId: String, rule: PathMappingRule): Boolean = writeMapping(vmId, rule) { database ->
+        val values = ContentValues().apply {
+            put("name", rule.name)
+            put("host_path", rule.hostPath)
+            put("guest_dir", rule.guestDirectory)
+            put("link_name", rule.linkName)
+        }
+        check(database.update(MAPPINGS, values, "id=? AND vm_id=?", arrayOf(rule.id, vmId)) == 1)
+    }
+
+    fun deleteMapping(vmId: String, id: String): Boolean = writeLock.withLock {
+        ensureMigratedLocked()
+        try {
+            val removed = db().delete(MAPPINGS, "id=? AND vm_id=?", arrayOf(id, vmId))
+            if (removed > 0) bumpRevision()
+            removed > 0
+        } catch (failure: Exception) {
+            Log.e(TAG, "删除路径映射失败 id=" + id, failure)
+            false
+        }
+    }
+
+    /** 实例删除时整组清掉；调用方已经确认那台虚拟机不再存在。 */
+    fun deleteMappings(vmId: String) {
+        writeLock.withLock {
+            ensureMigratedLocked()
+            runCatching { db().delete(MAPPINGS, "vm_id=?", arrayOf(vmId)) }
+        }
+    }
+
+    /**
+     * 写一条规则并在同一事务里读回自证。写进去的值读回来不是它，一律返回 false，
+     * 让调用方提示失败，而不是让界面显示一条数据库里不存在的规则。
+     */
+    private fun writeMapping(vmId: String, rule: PathMappingRule, write: (SQLiteDatabase) -> Unit): Boolean =
+        writeLock.withLock {
+            ensureMigratedLocked()
+            val database = db()
+            try {
+                database.transaction {
+                    write(database)
+                    database.query(
+                        MAPPINGS,
+                        arrayOf("vm_id", "name", "host_path", "guest_dir", "link_name"),
+                        "id=?", arrayOf(rule.id), null, null, null,
+                    ).use { cursor ->
+                        check(
+                            cursor.moveToFirst() &&
+                                cursor.getString(0) == vmId &&
+                                cursor.getString(1) == rule.name &&
+                                cursor.getString(2) == rule.hostPath &&
+                                cursor.getString(3) == rule.guestDirectory &&
+                                cursor.getString(4) == rule.linkName
+                        )
+                    }
+                }
+                bumpRevision()
+                true
+            } catch (failure: Exception) {
+                Log.e(TAG, "写路径映射失败：" + failure.message, failure)
+                false
+            }
+        }
 
     /**
      * 写这台虚拟机使用的 ROM：**三列一起写**（`rom_id` + 内容指纹 + 来源）。

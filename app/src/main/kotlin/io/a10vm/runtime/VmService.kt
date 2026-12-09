@@ -543,7 +543,11 @@ class VmService : Service() {
         // 显示几何在**建会话时**解析一次：它决定渲染器帧缓冲与客体 DPI，
         // 两者必须在同一次运行里保持一致（docs/display-settings/04 §2）。
         val display = me.kanadex.geometryos.display.android.DisplaySettings.geometryOf(this, device)
-        return NativeGraphicsSession(this, device, rom, display).also { inst.session = it }
+        return NativeGraphicsSession(this, device, rom, display) {
+            // 路径映射是 rootfs 的派生内容：每次启动按数据库重放，缺了补、指向别处就重建。
+            val replay = me.kanadex.geometryos.mapping.PathMappingOperation(this, device).reapplyAll()
+            "路径映射 " + replay.applied + "/" + replay.total + " 条已应用"
+        }.also { inst.session = it }
     }
 
     private fun handle(message: Message) {
@@ -1157,6 +1161,7 @@ class VmService : Service() {
         }
         synchronized(inst) {
             registry.delete(inst.id)
+            VmRegistry.get(this).deleteMappings(inst.id)
             inst.deleted = true
         }
         instances.remove(inst.id, inst)

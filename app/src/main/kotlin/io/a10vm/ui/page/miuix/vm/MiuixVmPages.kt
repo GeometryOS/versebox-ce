@@ -369,7 +369,8 @@ fun MiuixVmManagePage(id: String, useBlur: Boolean) {
             BasicComponent(title = "导入", summary = "导入应用文件到虚拟机", enabled = VmActions.canImport(runtime),
                 onClick = { navigator.push(Route.VmImport(id)) })
             BasicComponent(title = "导出", summary = "从虚拟机导出内容", enabled = runtime.running && !runtime.busy, onClick = { navigator.push(Route.VmExport(id)) })
-            BasicComponent(title = "路径映射", summary = "虚拟机与实体机路径互通", enabled = false)
+            BasicComponent(title = "路径映射", summary = "把实体机的文件夹链接进虚拟机",
+                onClick = { navigator.push(Route.PathMapping(id)) })
         }
 
         miuixSection("相机、声音与网络") {

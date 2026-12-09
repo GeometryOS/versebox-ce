@@ -62,6 +62,13 @@ dependencyResolutionManagement {
             name = "MavenCentralMirrorForRobolectric"
             content { includeGroup("org.robolectric") }
         }
+        // Compose Multiplatform 的构件在 Maven Central 上，本机对官方源出现过 TLS 握手被中断
+        // （Remote host terminated the handshake）。阿里云 public 同步同一批构件，
+        // 只接管 org.jetbrains.compose，不改变其它依赖的解析顺序。
+        maven("https://maven.aliyun.com/repository/public") {
+            name = "AliyunMirrorForCompose"
+            content { includeGroupByRegex("org\\.jetbrains\\.compose.*") }
+        }
         // 顺序说明：miuix-nav-android 这类新构件阿里云同步滞后，官方源在前更稳；
         // 镜像仍保留在后面兜底（google/mavenCentral 拉不到的旧构件走镜像）。
         google()

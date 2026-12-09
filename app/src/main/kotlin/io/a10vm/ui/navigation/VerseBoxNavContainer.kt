@@ -244,9 +244,65 @@ fun VerseBoxNavContainer(uiState: ThemeState, mainContent: @Composable () -> Uni
                     me.kanadex.geometryos.transfer.GuestExportScreen(key.id, uiState.useMiuix, useBlur)
                 }
             }
+            // 旧入口与新的通用选择器走同一页：导出的槽位、允许文件与文件夹、可多选。
             entry<Route.VmExportFiles>(swipeDismiss = swipeBackDirection) { key ->
                 VerseBoxNavEntry(interceptPredictiveBack, onBack) {
-                    me.kanadex.geometryos.transfer.GuestExportFilePicker(key.id, uiState.useMiuix, useBlur, uiState.useAppleFloatingBar)
+                    io.a10vm.ui.file.GuestFilePickerPage(
+                        request = me.kanadex.geometryos.file.GuestPickerRequest(
+                            vmId = key.id,
+                            slot = me.kanadex.geometryos.file.GuestPickerSlot.ExportDraft,
+                            mode = me.kanadex.geometryos.file.SelectionMode.Both,
+                            multiplicity = me.kanadex.geometryos.file.Multiplicity.Multiple,
+                        ),
+                        miuix = uiState.useMiuix,
+                        blur = useBlur,
+                        floating = uiState.useAppleFloatingBar,
+                        onBack = { navigator.pop() },
+                    )
+                }
+            }
+            entry<Route.GuestFilePicker>(swipeDismiss = swipeBackDirection) { key ->
+                VerseBoxNavEntry(interceptPredictiveBack, onBack) {
+                    val mode = if (key.files || key.folders) {
+                        me.kanadex.geometryos.file.SelectionMode(files = key.files, folders = key.folders)
+                    } else {
+                        me.kanadex.geometryos.file.SelectionMode.Both
+                    }
+                    io.a10vm.ui.file.GuestFilePickerPage(
+                        request = me.kanadex.geometryos.file.GuestPickerRequest(
+                            vmId = key.id,
+                            slot = me.kanadex.geometryos.file.guestPickerSlotOf(key.slot),
+                            mode = mode,
+                            multiplicity = if (key.single) {
+                                me.kanadex.geometryos.file.Multiplicity.Single
+                            } else {
+                                me.kanadex.geometryos.file.Multiplicity.Multiple
+                            },
+                        ),
+                        miuix = uiState.useMiuix,
+                        blur = useBlur,
+                        floating = uiState.useAppleFloatingBar,
+                        onBack = { navigator.pop() },
+                    )
+                }
+            }
+            entry<Route.PathMapping>(swipeDismiss = swipeBackDirection) { key ->
+                VerseBoxNavEntry(interceptPredictiveBack, onBack) {
+                    if (uiState.useMiuix) {
+                        io.a10vm.ui.page.miuix.vm.MiuixPathMappingPage(key.id, useBlur)
+                    } else {
+                        io.a10vm.ui.page.main.vm.PathMappingPage(key.id, useBlur)
+                    }
+                }
+            }
+            // 表单类页面：编辑中误触侧滑会把输入丢掉，所以关掉侧滑返回。
+            entry<Route.PathMappingEdit>(swipeDismiss = NavSwipeDirection.None) { key ->
+                VerseBoxNavEntry(interceptPredictiveBack, onBack) {
+                    if (uiState.useMiuix) {
+                        io.a10vm.ui.page.miuix.vm.MiuixPathMappingEditorPage(key.id, key.ruleId, useBlur)
+                    } else {
+                        io.a10vm.ui.page.main.vm.PathMappingEditorPage(key.id, key.ruleId, useBlur)
+                    }
                 }
             }
             entry<Route.VmTaskQueue>(swipeDismiss = swipeBackDirection) { key ->

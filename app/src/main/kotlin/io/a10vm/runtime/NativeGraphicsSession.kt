@@ -44,6 +44,11 @@ class NativeGraphicsSession(
      * 2. 客体属性（`GuestRuntime.applyDisplayDensity`）→ `ro.sf.lcd_density`。
      */
     private val display: DisplayGeometry,
+    /**
+     * 启动前准备阶段的回调：guest-runtime 只负责 rootfs，路径映射由 app 按数据库重放。
+     * 返回一行摘要，写进启动事件日志；为空则不记录。
+     */
+    private val prepareMappings: () -> String = { "" },
 ) : AutoCloseable {
     private companion object {
         // The guest boots SurfaceFlinger and system_server before it composes for the first time;
@@ -130,6 +135,9 @@ class NativeGraphicsSession(
             directory.mkdirs()
             log.record("PREPARE", "Preparing private Android filesystem")
             runtime.prepare()
+            // rootfs 就绪之后再落路径映射：prepare 会按清单重建 rootfs 内容，
+            // 链接属于派生数据，放在它之后才不会被同一轮准备覆盖。
+            prepareMappings().takeIf { it.isNotBlank() }?.let { log.record("MAPPING", it) }
             // prepare() 会把 guest.prop 按清单 sha256 复原，所以密度必须在它之后写：
             // prepare() → 显示密度 → startDesktop()，顺序是固定的（docs/display-settings/04 §3）。
             runtime.applyDisplayDensity(display.densityDpi)

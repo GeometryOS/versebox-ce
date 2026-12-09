@@ -66,6 +66,14 @@ enum class RecordKind(val label: String) {
     SAVE_GUEST_EXPORT("保存客体导出"),
     CLEAR_GUEST_EXPORT("清空待导出内容"),
     UPDATE_GUEST_EXPORT_DRAFT("更新待导出选择"),
+
+    /**
+     * 新增、修改或删除这台虚拟机的路径映射规则。
+     *
+     * 只写索引行、不归档：改规则不产生客体日志。审计事件同时留
+     * path_mapping_created、path_mapping_updated、path_mapping_deleted。
+     */
+    PATH_MAPPING("路径映射"),
 }
 
 enum class RecordStatus(val label: String) {
