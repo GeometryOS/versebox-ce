@@ -89,6 +89,7 @@ include(":vm-display")
 // （见 docs/rom-package/14-版本管理/03-业务逻辑与解耦.md）。
 include(":vm-rom")
 include(":guest-file-transfer")
+include(":vm-recovery")
 if (providers.gradleProperty("containerProbe").isPresent) {
     include(":container-probe")
 }

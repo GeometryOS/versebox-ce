@@ -70,13 +70,17 @@ class PathMappingRegistryTest {
         val context = RuntimeEnvironment.getApplication()
         val registry = VmRegistry.get(context)
         val device = registry.create("android15@1.0.0", "", "Builtin", "映射落盘")
-        val host = File(context.filesDir, "fixtures/host/DCIM").apply { mkdirs() }
+        val fixtures = Files.createTempDirectory(File("build").toPath(), "mapping-").toFile()
+        val host = File(fixtures, "DCIM").apply { mkdirs() }
         val rootfs = File(context.filesDir, device.runtimeDir).resolve("rootfs")
         val guest = File(rootfs, "storage/emulated/0").apply { mkdirs() }
         Assume.assumeTrue("当前文件系统不允许创建符号链接", supportsSymlinks(context))
         try {
             val operation = PathMappingOperation(context, device)
-            val created = operation.create("", host.absolutePath, "/storage/emulated/0").getOrThrow()
+            // Windows 的当前盘根路径也可用斜杠表示，保持 Android 的绝对路径校验。
+            val path = host.absoluteFile.invariantSeparatorsPath.removePrefix(host.toPath().toAbsolutePath().root.toString().trimEnd('\\', '/'))
+            assertEquals(host.canonicalFile, File(path).canonicalFile)
+            val created = operation.create("", path, "/storage/emulated/0").getOrThrow()
             assertEquals("DCIM", created.linkName)
             assertTrue(Files.isSymbolicLink(File(guest, "DCIM").toPath()))
 
@@ -85,6 +89,8 @@ class PathMappingRegistryTest {
             assertFalse(Files.exists(File(guest, "DCIM").toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS))
         } finally {
             registry.deleteMappings(device.id)
+            host.delete()
+            fixtures.delete()
         }
     }
 

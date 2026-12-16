@@ -133,4 +133,25 @@ class ArchiveWriterTest {
         assertEquals("not_created", result.manifest.missing.single { it.path == "startup-events.log" }.reason)
         assertFalse(result.manifest.complete)
     }
+
+    @Test
+    fun `recovery snapshot excludes stale guest logs and remains complete`() {
+        seed()
+        fs.putText("/dev/root/key/operation.log", "recovery key log", 15)
+        val result = writer.write(
+            request(recordId = 78).copy(
+                kind = "RECOVERY",
+                roots = request().roots + ScanRoot("/dev/root/key", "key/"),
+                expected = listOf("startup-events.log"),
+                includeGuestLogs = false,
+            ),
+            policy,
+        ) as ArchiveResult.Success
+        val paths = result.manifest.files.map { it.path }.toSet()
+        assertTrue(paths.contains("startup-events.log"))
+        assertTrue(paths.contains("session-state.log"))
+        assertTrue(paths.contains("key/operation.log"))
+        assertTrue(paths.none { it.contains("framework-") || it.endsWith("a9exec.log") || it.endsWith("gpu-host.log") })
+        assertTrue(result.manifest.complete)
+    }
 }

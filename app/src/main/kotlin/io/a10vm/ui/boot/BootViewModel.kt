@@ -251,7 +251,8 @@ internal class BootViewModel(
             BootLogFeed.clear(seenLines)
             resetToken += 1
             // 新会话：上一轮的「跑过 / 该退出」也一并清掉，否则刚重开一次就会被判成「已停止」。
-            sawRunning = false
+            sawRunning = runtime.running
+            hadFirstFrame = runtime.frameReady || runtime.frames > 0L
             _state.update {
                 it.copy(
                     queue = emptyList(),

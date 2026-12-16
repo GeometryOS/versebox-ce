@@ -9,15 +9,20 @@ import kotlinx.coroutines.flow.update
 
 // Each VM keeps its own pending start, including when its window has yet to be created.
 object BootRestartBus {
-    private val pending = MutableStateFlow<Set<String>>(emptySet())
+    private val pending = MutableStateFlow<Map<String, Boolean>>(emptyMap())
+    private val repairing = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
     val vmIds = pending.asStateFlow()
 
-    fun request(vmId: String) {
-        if (vmId.isNotEmpty()) pending.update { it + vmId }
+    fun request(vmId: String, recovery: Boolean = false) {
+        repairing.remove(vmId)
+        if (vmId.isNotEmpty()) pending.update { it + (vmId to recovery) }
     }
 
-    fun consume(vmId: String): Boolean {
-        val previous = pending.getAndUpdate { it - vmId }
-        return vmId in previous
+    fun rememberRepair(vmId: String, recovery: Boolean) {
+        repairing[vmId] = recovery
     }
+
+    fun retry(vmId: String) = request(vmId, repairing.remove(vmId) ?: false)
+
+    fun consume(vmId: String): Boolean? = pending.getAndUpdate { it - vmId }[vmId]
 }

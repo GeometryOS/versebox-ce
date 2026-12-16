@@ -101,6 +101,10 @@ fun MiuixHomePage(
         }
 
         miuixSection {
+            BasicComponent(title = me.kanadex.geometryos.recovery.RecoveryImages.TITLE,
+                summary = "查看内置镜像或导入恢复镜像", onClick = { navigator.push(Route.RecoveryList) })
+        }
+        miuixSection {
             BasicComponent(title = "备份管理", summary = backupState.backupCountSummary,
                 onClick = { navigator.push(Route.BackupList()) })
         }

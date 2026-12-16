@@ -16,7 +16,7 @@ object LogDigest {
 
     /** 里程碑标签：只挑这些进概览，避免把 200 行进度刷屏。 */
     private val milestones = listOf(
-        "BOOT", "PREPARE", "SHMEM", "ART", "DEVICES", "GPU", "READY",
+        "BOOT", "PREPARE", "RECOVERY", "DISPLAY", "SHMEM", "ART", "DEVICES", "GPU", "READY",
     )
 
     data class Line(val seconds: Double, val tag: String, val detail: String) {
@@ -58,7 +58,10 @@ object LogDigest {
     fun lastEvent(lines: List<Line>): String? = lines.lastOrNull()?.human
 
     fun bootComplete(lines: List<Line>): Boolean =
-        lines.any { it.tag == "READY" && it.detail.contains("accepting input") }
+        lines.any {
+            it.tag == "READY" &&
+                (it.detail.contains("accepting input") || it.detail.contains("recovery_frame_ready=1"))
+        }
 
     fun durationMs(lines: List<Line>): Long = ((lines.lastOrNull()?.seconds ?: 0.0) * 1000).toLong()
 }

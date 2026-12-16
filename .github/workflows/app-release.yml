@@ -40,6 +40,10 @@ jobs:
           [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "tag 不是 vX.Y.Z：$RELEASE_TAG" >&2; exit 1; }
       - uses: ./.github/actions/setup-android
       - uses: ./.github/actions/build-host-renderer
+      - uses: actions/download-artifact@v4
+        with:
+          name: tested-recovery
+          path: vm-recovery/build/assets/recovery
       - name: 还原签名密钥
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -64,7 +68,7 @@ jobs:
         run: |
           set -euo pipefail
           ./gradlew --no-daemon --console=plain \
-            :app:assembleRelease \
+            :app:assembleRelease -PrecoveryFromTestJob=true \
             -PverseboxRomProfile=full -PrequireReleaseSigning=true \
             -PverseboxRomStrict=true -PnativeDisplayPrepared=build/ci-renderer/artifacts/native-display
           mkdir -p release-assets
@@ -80,7 +84,7 @@ jobs:
             :app:stageRomAssets -PverseboxRomProfile=minimal \
             -PverseboxRomStrict=true -PciSkipNativeVerify=true
           ./gradlew --no-daemon --console=plain \
-            :app:assembleRelease -x :app:stageRomAssets \
+            :app:assembleRelease -x :app:stageRomAssets -PrecoveryFromTestJob=true \
             -PverseboxRomProfile=minimal -PrequireReleaseSigning=true \
             -PverseboxRomStrict=true -PnativeDisplayPrepared=build/ci-renderer/artifacts/native-display
           cp app/build/outputs/apk/release/app-release.apk release-assets/VerseBox-minimal.apk

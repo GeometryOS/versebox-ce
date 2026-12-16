@@ -26,7 +26,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -88,6 +90,7 @@ class FullscreenActivity : ComponentActivity() {
     private var deviceName = "虚拟机"
     private var romLine = ""
     private var display: NativeSurfaceView? = null
+    private var recoverySurface by mutableStateOf(false)
 
     /** 组合里创建的第一屏逻辑；`onStart` 用它把"重新进入"告诉状态层。 */
     private var bootViewModel: BootViewModel? = null
@@ -97,10 +100,12 @@ class FullscreenActivity : ComponentActivity() {
             context = this,
             onState = { data ->
                 if (data.getString(VmService.EXTRA_INSTANCE) != deviceId) return@VmConnection
+                if (data.getString("state") == "RUNNING") recovery = data.getBoolean(VmService.EXTRA_RECOVERY)
                 runtimeFlow.value = VmRuntime(
                     state = data.getString("state") ?: "IDLE",
                     detail = data.getString("detail").orEmpty(),
                     busy = data.getBoolean("busy"),
+                    recovery = data.getBoolean(VmService.EXTRA_RECOVERY),
                     stopping = data.getBoolean("stopping"),
                     windowReady = data.getBoolean("windowReady"),
                     frameReady = data.getBoolean("frameReady"),
@@ -115,7 +120,13 @@ class FullscreenActivity : ComponentActivity() {
                 // 旧实现每次状态回来都 connect(null|window)，客体一崩就被摘掉 → 最后一帧丢失 →
                 // 只剩启动页，正是「框架退出仍被启动页遮挡」的一半原因。摘除只发生在 onStop/断开。
                 if (data.getBoolean("windowReady")) {
-                    display?.connect(VmService.window(deviceId))
+                    val mode = data.getBoolean(VmService.EXTRA_RECOVERY)
+                    if (mode != recoverySurface) {
+                        // CPU 画布与 Android 的 EGL 窗口不能复用同一个 Surface。
+                        display?.connect(null)
+                        display = null
+                        recoverySurface = mode
+                    } else display?.connect(VmService.window(deviceId))
                 }
             },
             onLogs = {},
@@ -127,13 +138,17 @@ class FullscreenActivity : ComponentActivity() {
         )
     }
 
-    private val startGuest: () -> Unit = { vm.perform(VmService.START, null, deviceId) }
+    private var recovery = false
+    private val startGuest: () -> Unit = { vm.perform(VmService.START, null, deviceId, recovery) }
 
     private val navigateAfterGate: (BootGateSequence.Result) -> Unit = { result ->
         when (result) {
             BootGateSequence.Result.OpenVersions -> BootLauncher.openRomVersion(this, deviceId)
             BootGateSequence.Result.OpenRomList -> BootLauncher.openRomList(this)
-            is BootGateSequence.Result.Repair -> BootLauncher.openRomRepair(this, result.key, deviceId, result.rowId)
+            is BootGateSequence.Result.Repair -> {
+                BootRestartBus.rememberRepair(deviceId, recovery)
+                BootLauncher.openRomRepair(this, result.key, deviceId, result.rowId)
+            }
             else -> error("Unexpected navigation result: $result")
         }
         moveTaskToBack(true)
@@ -142,6 +157,7 @@ class FullscreenActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         deviceId = intent.getStringExtra(VmService.EXTRA_INSTANCE).orEmpty()
+        recovery = savedInstanceState?.getBoolean(VmService.EXTRA_RECOVERY) ?: false
         if (deviceId.isEmpty()) {
             // C1：入口没带参数。给一张「打不开这台虚拟机」的告知框再退出，而不是白屏消失
             // （`09/03` §2 C1：判据是「不崩」，动作是「返回首页」）。
@@ -194,7 +210,10 @@ class FullscreenActivity : ComponentActivity() {
                 LaunchedEffect(viewModel) {
                     lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                         BootRestartBus.vmIds.collect {
-                            if (BootRestartBus.consume(deviceId)) viewModel.requestStart()
+                            BootRestartBus.consume(deviceId)?.let { mode ->
+                                recovery = mode
+                                viewModel.requestStart()
+                            }
                         }
                     }
                 }
@@ -206,15 +225,18 @@ class FullscreenActivity : ComponentActivity() {
                 }
 
                 Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
-                    AndroidView(
-                        factory = { context ->
-                            NativeSurfaceView(context).also {
-                                it.contentDescription = deviceName + " 桌面"
-                                display = it
-                            }
-                        },
-                        modifier = Modifier.fillMaxSize(),
-                    )
+                    key(recoverySurface) {
+                        AndroidView(
+                            factory = { context ->
+                                NativeSurfaceView(context).also {
+                                    it.contentDescription = deviceName + if (recoverySurface) " Recovery" else " 桌面"
+                                    display = it
+                                    if (runtimeFlow.value.windowReady) it.connect(VmService.window(deviceId))
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
                     BootHost(
                         useMiuix = theme.useMiuix,
                         state = bootState,
@@ -225,6 +247,11 @@ class FullscreenActivity : ComponentActivity() {
             }
         }
         hideSystemBars()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean(VmService.EXTRA_RECOVERY, recovery)
+        super.onSaveInstanceState(outState)
     }
 
     override fun onStart() {

@@ -3,6 +3,17 @@
 package io.a10vm.ui.page.miuix.vm
 
 import androidx.compose.runtime.Composable
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import me.kanadex.geometryos.display.android.RecoveryPanel
+import me.kanadex.geometryos.recovery.RecoveryImages
+import androidx.compose.foundation.lazy.items
+import io.a10vm.ui.icons.AppIcons
+import io.a10vm.ui.page.miuix.widgets.MiuixPageLoading
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.SmallTitle
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalContext
@@ -42,7 +53,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
  * 页面只 `collectAsStateWithLifecycle()` + `dispatch(...)`（docs/ui-rework/02 §3）。
  */
 @Composable
-fun MiuixVmDisplayPage(id: String?, useBlur: Boolean, settingKey: String? = GuestSettings.resolution.key) {
+fun MiuixVmDisplayPage(id: String?, useBlur: Boolean, settingKey: String? = GuestSettings.resolution.key, manage: Boolean = false) {
     val navigator = LocalNavigator.current
     val context = LocalContext.current
     val appState = LocalAppState.current
@@ -50,8 +61,20 @@ fun MiuixVmDisplayPage(id: String?, useBlur: Boolean, settingKey: String? = Gues
     if (id == null && setting?.canFollowGlobal == false) return
     val viewModel = setting?.let { rememberGuestSettingViewModel(id, it) }
     val state = viewModel?.state?.collectAsStateWithLifecycle()?.value
-    val title = setting?.title ?: GuestSettings.GLOBAL_TITLE
-    val introduction = if (setting == null) GuestSettings.GLOBAL_INTRODUCTION else setting.introduction
+    val title = if (manage) RecoveryImages.TITLE else setting?.title ?: GuestSettings.GLOBAL_TITLE
+    val introduction = when {
+        manage -> RecoveryPanel.GUIDE
+        setting == null -> GuestSettings.GLOBAL_INTRODUCTION
+        else -> setting.introduction
+    }
+    val recovery = setting === GuestSettings.recovery
+    val picker = if (recovery) rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) viewModel?.dispatch(GuestSettingAction.ImportRecovery(uri))
+    } else null
+    if (recovery) LifecycleResumeEffect(viewModel) {
+        viewModel?.dispatch(GuestSettingAction.RefreshRecovery)
+        onPauseOrDispose { }
+    }
     val defaults by rememberAppPreferences().guestDefaults.collectAsStateWithLifecycle()
     val host = rememberGuestSettingsHost()
 
@@ -72,6 +95,11 @@ fun MiuixVmDisplayPage(id: String?, useBlur: Boolean, settingKey: String? = Gues
         title = title,
         enableBlur = useBlur,
         showBackButton = true,
+        topBarActions = {
+            if (picker != null) IconButton(onClick = { picker.launch(arrayOf("*/*")) }) {
+                Icon(AppIcons.Download, contentDescription = RecoveryPanel.IMPORT)
+            }
+        },
     ) {
         introduction?.let { text ->
             item { MiuixTipCard(text = text, modifier = Modifier.miuixCardInset()) }
@@ -85,6 +113,33 @@ fun MiuixVmDisplayPage(id: String?, useBlur: Boolean, settingKey: String? = Gues
                             title = entry.title,
                             summary = entry.summary(entry.globalToken(defaults[entry.key]), host),
                             onClick = { navigator.push(Route.GuestSetting(entry.key)) },
+                        )
+                    }
+                }
+            }
+        } else if (recovery && state != null) {
+            val panel = state.recovery
+            if (panel == null && state.error == null) item {
+                MiuixPageLoading(RecoveryPanel.LOADING, Modifier.fillParentMaxSize())
+            }
+            if (!manage && panel?.missing == true) item {
+                MiuixTipCard(text = RecoveryPanel.MISSING, modifier = Modifier.miuixCardInset())
+            }
+            panel?.groups?.forEach { group ->
+                if (group.title.isNotEmpty()) item(key = "recovery-" + group.title) { SmallTitle(text = group.title) }
+                if (group.items.isEmpty()) miuixSection { BasicComponent(title = RecoveryPanel.EMPTY) }
+                items(group.items, key = { it.token }) { option ->
+                    Card(modifier = Modifier.animateItem().miuixCardInset()) {
+                        if (manage) BasicComponent(title = option.title, summary = option.summary)
+                        else BasicComponent(
+                            title = option.title,
+                            summary = option.summary,
+                            enabled = state.savingToken != option.token,
+                            onClick = { viewModel.dispatch(GuestSettingAction.Select(option.token)) },
+                            endActions = {
+                                if (option.token == state.selected) Icon(AppMiuixIcons.Ok,
+                                    contentDescription = "已选择", tint = MiuixTheme.colorScheme.primary)
+                            },
                         )
                     }
                 }

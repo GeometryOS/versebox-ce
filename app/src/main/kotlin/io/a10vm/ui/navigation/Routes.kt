@@ -47,6 +47,9 @@ sealed interface Route : NavKey {
     @Serializable
     data class BackupList(val pick: Boolean = false, val detailId: String? = null) : Route
 
+    @Serializable
+    data object RecoveryList : Route
+
     /**
      * ROM 列表（唯一的 ROM 页面，两种用途共用一套版式与一个 ViewModel）。
      *

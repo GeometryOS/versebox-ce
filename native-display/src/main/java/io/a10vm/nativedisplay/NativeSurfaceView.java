@@ -6,7 +6,20 @@ import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 
 public final class NativeSurfaceView extends SurfaceView implements SurfaceHolder.Callback {
-    private NativeWindow window;
+    public interface Endpoint extends AutoCloseable {
+        int width();
+        int height();
+        long attach(android.view.Surface surface);
+        void detach(long generation);
+        void touch(MotionEvent event, int width, int height);
+        void cancelTouch();
+        long[] metrics();
+        String error();
+        String description();
+        boolean requestExit();
+        @Override void close();
+    }
+    private Endpoint window;
     private long attachment;
     private boolean touching;
     public NativeSurfaceView(Context context) {
@@ -22,7 +35,7 @@ public final class NativeSurfaceView extends SurfaceView implements SurfaceHolde
      * 不是编译期常量：否则 480x800 的虚拟机也会拿到 1080x2160 的 Surface，
      * letterbox 与触摸换算都会错。
      */
-    public void connect(NativeWindow next) {
+    public void connect(Endpoint next) {
         if (window == next) return;
         detach();
         window = next;

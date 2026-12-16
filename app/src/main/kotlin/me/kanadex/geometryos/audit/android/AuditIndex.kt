@@ -90,7 +90,9 @@ object AuditIndex {
                 ScanRoot(runtime.absolutePath, "runtime/"),
                 ScanRoot(File(runtime, "vm").absolutePath, "runtime/vm/"),
             ),
-            expected = listOf("operation.log") + if (kind == RecordKind.LAUNCH) listOf("startup-events.log") else emptyList(),
+            expected = listOf("operation.log") + if (kind == RecordKind.LAUNCH || kind == RecordKind.RECOVERY)
+                listOf("startup-events.log") else emptyList(),
+            includeGuestLogs = kind != RecordKind.RECOVERY,
         )
     }
 

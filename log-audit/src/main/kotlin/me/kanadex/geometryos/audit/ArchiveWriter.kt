@@ -36,6 +36,8 @@ data class ArchiveRequest(
     val buffers: BufferDump = BufferDump(0),
     /** `key/operation.log` 因上限被裁过时的说明，null 表示没裁过。 */
     val keyTruncated: String? = null,
+    /** 恢复模式没有运行客体，快照不收录上一轮 Android 的日志。 */
+    val includeGuestLogs: Boolean = true,
 )
 
 sealed interface ArchiveResult {
@@ -74,7 +76,7 @@ class ArchiveWriter(
                 if (entry.directory) continue
                 if (!scanned.add(entry.path)) continue
                 val stored = root.prefix + leafName(entry.path)
-                if (!SnapshotPlan.wanted(stored)) continue
+                if (!SnapshotPlan.wanted(stored, request.includeGuestLogs)) continue
                 sources += SnapshotSource(
                     path = entry.path,
                     stored = stored,

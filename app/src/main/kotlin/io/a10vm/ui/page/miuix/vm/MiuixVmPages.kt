@@ -225,7 +225,7 @@ fun MiuixVmManagePage(id: String, useBlur: Boolean) {
     }
     val statusDetail = when (tone) {
         VmActions.Tone.Error -> "上一次操作没有走完。可以先去「查看运行记录」看卡在哪，或直接重新启动。"
-        VmActions.Tone.Active -> "虚拟机正在运行。关掉窗口也能从这里重新进入桌面。"
+        VmActions.Tone.Active -> "关掉窗口后，可以从这里重新进入虚拟机。"
         VmActions.Tone.Busy -> "正在准备启动，窗口会自动弹出来，稍等一下就好。"
         VmActions.Tone.Idle -> "还没有启动。点下面的蓝色按钮启动这台虚拟机。"
     }
@@ -239,6 +239,8 @@ fun MiuixVmManagePage(id: String, useBlur: Boolean) {
     val displaySummary = guestSettingSummary(device, GuestSettings.resolution)
     val screenOff = GuestSettings.backgroundScreenOff
     val screenOffSummary = guestSettingSummary(device, screenOff)
+    val recovery = GuestSettings.recovery
+    val recoverySummary = guestSettingSummary(device, recovery)
 
     MiuixSettingsScaffold(
         title = device?.name ?: "虚拟机",
@@ -253,6 +255,14 @@ fun MiuixVmManagePage(id: String, useBlur: Boolean) {
                 WindowListPopup(show = menuOpen, alignment = PopupPositionProvider.Align.End,
                     onDismissRequest = { menuOpen = false }) {
                     ListPopupColumn {
+                        BasicComponent(
+                            title = me.kanadex.geometryos.recovery.RecoveryImages.START,
+                            enabled = device != null && VmActions.canStart(runtime),
+                            onClick = {
+                                menuOpen = false
+                                device?.let { VmActions.startRecovery(context, appState, it) }
+                            },
+                        )
                         BasicComponent(title = "当前虚拟机任务队列", onClick = {
                             menuOpen = false
                             navigator.push(Route.VmTaskQueue(id))
@@ -333,7 +343,7 @@ fun MiuixVmManagePage(id: String, useBlur: Boolean) {
         }
 
         // 5. 操作分组。「运行」的第一行固定是 ROM 版本管理（docs/rom-package/14-版本管理/01 §2）。
-        miuixSection("运行") {
+        miuixSection(recovery.category.title) {
             BasicComponent(
                 title = me.kanadex.geometryos.rom.RomTexts.VERSION_ENTRY_TITLE,
                 summary = romVersionSummary,
@@ -341,6 +351,11 @@ fun MiuixVmManagePage(id: String, useBlur: Boolean) {
                 // 不许走 AppState 请求：请求路径为了回到 Main 会先 popUntil 再 push，
                 // 用户看到的是硬切、没有转场（docs/ui-rework/01 §1.1 第 3 条）。
                 onClick = { navigator.push(Route.VmRomVersion(id)) },
+            )
+            BasicComponent(
+                title = recovery.title,
+                summary = recoverySummary,
+                onClick = { navigator.push(Route.GuestSetting(recovery.key, id)) },
             )
             BasicComponent(
                 title = "检查运行环境",
@@ -368,7 +383,7 @@ fun MiuixVmManagePage(id: String, useBlur: Boolean) {
         miuixSection("应用与文件") {
             BasicComponent(title = "导入", summary = "导入应用文件到虚拟机", enabled = VmActions.canImport(runtime),
                 onClick = { navigator.push(Route.VmImport(id)) })
-            BasicComponent(title = "导出", summary = "从虚拟机导出内容", enabled = runtime.running && !runtime.busy, onClick = { navigator.push(Route.VmExport(id)) })
+            BasicComponent(title = "导出", summary = "从虚拟机导出内容", enabled = VmActions.canImport(runtime), onClick = { navigator.push(Route.VmExport(id)) })
             BasicComponent(title = "路径映射", summary = "把实体机的文件夹链接进虚拟机",
                 onClick = { navigator.push(Route.PathMapping(id)) })
         }

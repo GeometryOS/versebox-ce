@@ -138,7 +138,7 @@ fun VerseBoxNavContainer(uiState: ThemeState, mainContent: @Composable () -> Uni
     // 启动窗口不重建（同一个 Activity 实例、同一段日志接在后面）。
     LaunchedEffect(appState.vmRestartRequest) {
         val id = appState.consumeVmRestart() ?: return@LaunchedEffect
-        BootRestartBus.request(id)
+        BootRestartBus.retry(id)
         val device = appState.device(id) ?: return@LaunchedEffect
         if (!BootLauncher.bringVmToFront(context, device)) {
             openDesktop(context, device, appState.romOf(device))
@@ -325,6 +325,13 @@ fun VerseBoxNavContainer(uiState: ThemeState, mainContent: @Composable () -> Uni
                 VerseBoxNavEntry(interceptPredictiveBack, onBack) {
                     if (uiState.useMiuix) io.a10vm.ui.page.miuix.vm.MiuixVmDisplayPage(null, useBlur, null)
                     else io.a10vm.ui.page.main.vm.VmDisplayPage(null, useBlur, null)
+                }
+            }
+            entry<Route.RecoveryList>(swipeDismiss = swipeBackDirection) {
+                VerseBoxNavEntry(interceptPredictiveBack, onBack) {
+                    val setting = me.kanadex.geometryos.shared.vmsettings.GuestSettings.recovery
+                    if (uiState.useMiuix) io.a10vm.ui.page.miuix.vm.MiuixVmDisplayPage(null, useBlur, setting.key, true)
+                    else io.a10vm.ui.page.main.vm.VmDisplayPage(null, useBlur, setting.key, true)
                 }
             }
             entry<Route.GuestSetting>(swipeDismiss = swipeBackDirection) { key ->

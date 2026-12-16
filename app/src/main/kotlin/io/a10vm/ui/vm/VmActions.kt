@@ -28,6 +28,7 @@ object VmActions {
         // 用户点了关机：卡片上必须马上看到"正在关机"，而不是继续显示"正在准备"。
         runtime.stopping -> "正在关机"
         runtime.busy && runtime.state == "BUSY" -> "正在准备"
+        runtime.running && runtime.recovery -> "运行中（恢复模式）"
         runtime.running -> "运行中"
         else -> "可以启动"
     }
@@ -94,8 +95,13 @@ object VmActions {
         else startAndOpen(context, appState, device)
     }
     fun canOpenDesktop(runtime: VmRuntime): Boolean = runtime.running && !runtime.busy
-    fun canInspect(runtime: VmRuntime): Boolean = !runtime.busy
-    fun canImport(runtime: VmRuntime): Boolean = runtime.running && !runtime.busy
+    fun canInspect(runtime: VmRuntime): Boolean = !runtime.busy && !runtime.recovery
+    fun canImport(runtime: VmRuntime): Boolean = runtime.running && !runtime.busy && !runtime.recovery
+    fun startRecovery(context: android.content.Context, appState: AppState, device: VmDevice) {
+        if (!canStart(appState.runtime(device.id))) return
+        appState.requestVmStart(device.id, recovery = true)
+        openWindow(context, appState, device)
+    }
     fun canDelete(runtime: VmRuntime): Boolean = !runtime.busy
 
     /** 重命名失败 → 给用户看的一句话。类型来自 RenameResult，不靠字符串猜。 */
