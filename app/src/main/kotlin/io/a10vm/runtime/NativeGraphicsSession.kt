@@ -4,6 +4,11 @@ import android.content.Context
 import android.os.SystemClock
 import io.a10vm.nativedisplay.GuestLibraryFiles
 import io.a10vm.nativedisplay.NativeWindow
+import io.a10vm.nativedisplay.NativeSurfaceView.Endpoint
+import me.kanadex.geometryos.recovery.RecoveryImages
+import me.kanadex.geometryos.recovery.RecoveryWindow
+import me.kanadex.geometryos.shared.vmsettings.GuestSettings
+import io.a10vm.ui.settings.AppPreferences
 import io.a10vm.guestruntime.GuestRuntime
 import io.a10vm.guestruntime.FrameworkSession
 import io.a10vm.guestruntime.HostNetworkBridge
@@ -87,12 +92,14 @@ class NativeGraphicsSession(
     private val batterySysfs = HostBatterySysfs(context, stateRoot)
     private val camera = HostCameraBridge(context, stateRoot)
     private val sharedMemory = HostSharedMemoryBridge(context, stateRoot)
-    @Volatile var window: NativeWindow? = null
+    @Volatile var window: Endpoint? = null
         private set
+    val isRecovery get() = window is RecoveryWindow
+    val recoveryExit get() = (window as? RecoveryWindow)?.exit ?: 0
     @Volatile private var framework: FrameworkSession? = null
     private var startedAt = 0L
     private val displayPower = me.kanadex.geometryos.shared.vmsettings.GuestDisplayPowerPolicy()
-    val alive get() = window != null && framework?.isAlive == true
+    val alive get() = (window as? RecoveryWindow)?.alive ?: (window != null && framework?.isAlive == true)
     val uptimeSeconds get() = if (alive) (SystemClock.elapsedRealtime() - startedAt) / 1000 else 0L
 
     fun inspect(): String {
@@ -123,13 +130,35 @@ class NativeGraphicsSession(
         if (cancelRequested) throw SessionCancelled()
     }
 
-    fun start(onStartupEvent: ((String, String) -> Unit)? = null) {
+    fun start(recovery: Boolean = false, onStartupEvent: ((String, String) -> Unit)? = null) {
         check(!alive) { "原生显示已经运行" }
         val log = runtime.startupLog()
         log.setObserver(onStartupEvent?.let { action -> java.util.function.BiConsumer { stage, message -> action(stage, message) } })
         try {
             log.begin()
             ensureNotCancelled()
+            if (recovery) {
+                val setting = GuestSettings.recovery
+                val token = setting.resolve(GuestSettings.selection(device, setting), AppPreferences.get(context).guestDefaults.value)
+                log.record("VERIFY", "Recovery · " + RecoveryImages.title(token))
+                val image = RecoveryImages(File(context.filesDir, "recovery")) { context.assets.open(it) }.prepare(token)
+                log.record("RECOVERY", "image_sha256=" + image.digest + " entry=" + image.entry)
+                ensureNotCancelled()
+                check(guestRoot().absoluteFile == guestRoot().canonicalFile) { "实例文件系统路径异常" }
+                log.record("PREPARE", "正在准备 " + rom.name + " 的实例文件")
+                runtime.prepare()
+                ensureNotCancelled()
+                log.record("DISPLAY", display.summary)
+                startedAt = SystemClock.elapsedRealtime()
+                val renderer = RecoveryWindow(context, device, rom, display, guestRoot(), image) { stage, message ->
+                    log.record(stage, message)
+                }
+                window = renderer
+                renderer.start(::ensureNotCancelled)
+                ensureNotCancelled()
+                log.record("READY", "Skyward recovery_frame_ready=1")
+                return
+            }
             log.record("VERIFY", "Checking display and Android runtime")
             inspect()
             directory.mkdirs()
@@ -258,6 +287,10 @@ class NativeGraphicsSession(
     }
 
     fun updateDisplayPower(allowBackgroundScreenOff: Boolean) {
+        (window as? RecoveryWindow)?.let { renderer ->
+            displayPower.update(renderer.metrics()[9] != 0L, allowBackgroundScreenOff, renderer::setInteractive)
+            return
+        }
         ensureInput()
         val renderer = window ?: return
         val services = framework ?: return

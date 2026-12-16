@@ -8,7 +8,7 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.LongFunction;
 
 /** Service-owned GPU endpoint; a Surface attachment does not own the guest. */
-public final class NativeWindow implements AutoCloseable {
+public final class NativeWindow implements NativeSurfaceView.Endpoint {
     private long handle;
     private final ReentrantReadWriteLock lifetime = new ReentrantReadWriteLock();
     /** 本次运行真正生效的几何（由 native 侧回读，可能已被合法性检查改回默认值）。 */

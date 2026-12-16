@@ -46,11 +46,13 @@ data class SnapshotPlanResult(
  */
 object SnapshotPlan {
     /** 归档白名单：只看归档内路径等价物。 */
-    fun wanted(stored: String): Boolean {
+    fun wanted(stored: String, includeGuestLogs: Boolean = true): Boolean {
         val name = stored.substringAfterLast('/')
         return when {
             name == "startup-events.log" -> true
             name == "session-state.log" -> true
+            stored == "key/operation.log" -> true
+            !includeGuestLogs -> false
             name == "operation.log" -> true
             name == "gpu-host.log" -> true
             name == "a9exec.log" -> true

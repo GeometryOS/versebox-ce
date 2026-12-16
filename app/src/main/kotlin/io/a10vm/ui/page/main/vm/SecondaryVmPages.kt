@@ -268,7 +268,7 @@ fun VmManagePage(id: String, useBlur: Boolean) {
     }
     val statusDetail = when (tone) {
         VmActions.Tone.Error -> "上一次操作没有走完。可以先去「查看运行记录」看卡在哪，或直接重新启动。"
-        VmActions.Tone.Active -> "虚拟机正在运行。关掉窗口也能从这里重新进入桌面。"
+        VmActions.Tone.Active -> "关掉窗口后，可以从这里重新进入虚拟机。"
         VmActions.Tone.Busy -> "正在准备启动，窗口会自动弹出来，稍等一下就好。"
         VmActions.Tone.Idle -> "还没有启动。点下面的蓝色按钮启动这台虚拟机。"
     }
@@ -300,6 +300,14 @@ fun VmManagePage(id: String, useBlur: Boolean) {
                             Icon(AppIcons.MoreVert, contentDescription = "更多")
                         }
                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            DropdownMenuItem(
+                                text = { Text(me.kanadex.geometryos.recovery.RecoveryImages.START) },
+                                enabled = device != null && VmActions.canStart(runtime),
+                                onClick = {
+                                    menuOpen = false
+                                    device?.let { VmActions.startRecovery(context, appState, it) }
+                                },
+                            )
                             DropdownMenuItem(text = { Text("当前虚拟机任务队列") }, onClick = {
                                 menuOpen = false
                                 navigator.push(Route.VmTaskQueue(id))
@@ -477,16 +485,18 @@ fun VmManagePage(id: String, useBlur: Boolean) {
                         )
                     }
                     item {
-                        NavigationItemWidget(
+                        BaseWidget(
                             icon = AppIcons.BugReport,
+                            enabled = VmActions.canInspect(runtime),
                             title = "检查运行环境",
                             description = "诊断 GPU / 输入 / 存储是否就绪",
                             onClick = { appState.inspect(id) },
                         )
                     }
                     item {
-                        NavigationItemWidget(
+                        BaseWidget(
                             icon = AppIcons.Launcher,
+                            enabled = VmActions.canInspect(runtime),
                             title = "测试桌面",
                             description = "只验证桌面能不能起来",
                             onClick = { appState.checkDesktop(id) },
@@ -514,7 +524,7 @@ fun VmManagePage(id: String, useBlur: Boolean) {
                 SegmentedColumn(title = "应用与文件") {
                     item { BaseWidget(title = "导入", icon = AppIcons.Download, description = "导入应用文件到虚拟机",
                         enabled = VmActions.canImport(runtime), onClick = { navigator.push(Route.VmImport(id)) }) }
-                    item { BaseWidget(title = "导出", icon = AppIcons.Save, description = "从虚拟机导出内容", enabled = runtime.running && !runtime.busy, onClick = { navigator.push(Route.VmExport(id)) }) }
+                    item { BaseWidget(title = "导出", icon = AppIcons.Save, description = "从虚拟机导出内容", enabled = VmActions.canImport(runtime), onClick = { navigator.push(Route.VmExport(id)) }) }
                     item {
                         BaseWidget(
                             title = "路径映射",
@@ -524,7 +534,7 @@ fun VmManagePage(id: String, useBlur: Boolean) {
                         )
                     }
                 }
-                SegmentedColumn(title = "权限") {
+                if (!runtime.recovery) SegmentedColumn(title = "权限") {
                     item {
                         NavigationItemWidget(
                             icon = AppIcons.Permission,

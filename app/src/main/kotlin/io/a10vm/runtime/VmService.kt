@@ -11,7 +11,7 @@ import me.kanadex.geometryos.audit.android.AuditBootstrap
 import me.kanadex.geometryos.audit.android.AuditIndex
 import me.kanadex.geometryos.audit.model.AuditEventKind
 import me.kanadex.geometryos.audit.model.SessionId
-import io.a10vm.nativedisplay.NativeWindow
+import io.a10vm.nativedisplay.NativeSurfaceView.Endpoint
 import io.a10vm.records.RecordCollector
 import io.a10vm.records.RecordKind
 import io.a10vm.records.RecordStatus
@@ -56,6 +56,7 @@ class VmService : Service() {
         const val ENABLE_CAMERA = "io.a10vm.ENABLE_CAMERA"
         const val DELETE = "io.a10vm.DELETE_DEVICE"
         const val EXTRA_INSTANCE = "instance"
+        const val EXTRA_RECOVERY = "recovery"
         const val CHANNEL = "native-display"
 
         private const val TAG = "A10VM_NATIVE"
@@ -74,7 +75,7 @@ class VmService : Service() {
 
         private val ACTIONS = setOf(INSPECT, START, STOP, CHECK_DESKTOP, INSTALL_APK,
             IMPORT_APPS, IMPORT_FILES, ENABLE_MICROPHONE, ENABLE_CAMERA, DELETE)
-        private val windows = ConcurrentHashMap<String, NativeWindow>()
+        private val windows = ConcurrentHashMap<String, Endpoint>()
 
         private var activeService: VmService? = null
 
@@ -103,6 +104,7 @@ class VmService : Service() {
             instance.worker.execute {
                 try {
                     check(!service.destroyed && !instance.deleted && !instance.deleting) { "虚拟机已不存在" }
+                    check(instance.session?.isRecovery != true) { "请先退出恢复模式" }
                     val operation = GuestExportOperation(service, instance.device, instance::exportDirectory)
                     val value = action(operation, instance.session?.takeIf { it.alive })
                     instance.busy.set(false)
@@ -130,7 +132,7 @@ class VmService : Service() {
             withContext(Dispatchers.Main.immediate) {
                 val service = checkNotNull(activeService) { "虚拟机服务尚未连接" }
                 val instance = checkNotNull(service.instances[id]) { "虚拟机尚未加载" }
-                val session = checkNotNull(instance.session?.takeIf { it.alive && instance.state == "RUNNING" }) {
+                val session = checkNotNull(instance.session?.takeIf { it.alive && !it.isRecovery && instance.state == "RUNNING" }) {
                     "请先启动虚拟机"
                 }
                 check(!instance.stopRequested.get() && !instance.deleted) { "虚拟机正在关闭" }
@@ -138,7 +140,7 @@ class VmService : Service() {
             }
         }
 
-        fun window(device: String): NativeWindow? = windows[device]
+        fun window(device: String): Endpoint? = windows[device]
     }
 
     private val roms by lazy { RomCatalog(this) }
@@ -270,7 +272,7 @@ class VmService : Service() {
         /** 强制停止只排一次（重复点停止不会叠加多个看门狗）。 */
         val forceStopScheduled = AtomicBoolean()
         @Volatile var powerBusy = false
-        @Volatile var window: NativeWindow? = null
+        @Volatile var window: Endpoint? = null
         @Volatile var state = "IDLE"
         /** 本次运行开始的时刻（毫秒）；0 = 没在运行。崩溃记录用它算"已经跑了多久"。 */
         @Volatile var runningSince = 0L
@@ -516,7 +518,7 @@ class VmService : Service() {
             if (inst.recordId != recordId || inst.finishingTask || inst.terminateRequested ||
                 inst.recordKind == RecordKind.DELETE) return
             inst.terminateRequested = true
-            if (inst.recordKind == RecordKind.LAUNCH) {
+            if (inst.recordKind == RecordKind.LAUNCH || inst.recordKind == RecordKind.RECOVERY) {
                 inst.stopRequested.set(true)
                 inst.session?.requestCancel()
             }
@@ -525,7 +527,7 @@ class VmService : Service() {
         publish(inst)
     }
 
-    private fun sessionOf(inst: Instance, device: VmDevice, stopping: Boolean): NativeGraphicsSession {
+    private fun sessionOf(inst: Instance, device: VmDevice, stopping: Boolean, starting: Boolean = false): NativeGraphicsSession {
         val current = inst.resolveRom(device)
         val existing = inst.session
         if (existing != null) {
@@ -533,7 +535,7 @@ class VmService : Service() {
             //  · 已关闭（上一次启动失败 / 停止后又被丢弃）→ 必须重建；
             //  · ROM 换了（用户导入 / 删除了包，或同 id 的新版本）→ 旧会话的 romRoot 已经不对，重建；
             //  · ROM 被删但会话还在跑 → 不动它（不能因为删包把正在跑的虚拟机杀掉）。
-            val stale = existing.isClosed || (!stopping && current != null &&
+            val stale = existing.isClosed || (starting && !existing.alive) || (!stopping && current != null &&
                 (existing.rom.id != current.id || existing.rom.romRoot != current.romRoot))
             if (!stale) return existing
             runCatching { existing.close() }
@@ -612,13 +614,16 @@ class VmService : Service() {
     private fun handleCommand(command: Intent, action: String, inst: Instance, device: VmDevice): Int {
         if (inst.deleted || inst.capturing) return START_NOT_STICKY
         val transfer = action == INSTALL_APK || action == IMPORT_APPS || action == IMPORT_FILES
+        val recovery = action == START && command.getBooleanExtra(EXTRA_RECOVERY, false)
+        val recordKind = if (recovery) RecordKind.RECOVERY else recordKindOf(action)
+        if (inst.session?.isRecovery == true && action !in setOf(START, STOP, DELETE)) return START_NOT_STICKY
         if (action == START && inst.session?.alive == true && !inst.busy.get()) {
             publish(inst)
             return START_NOT_STICKY
         }
-        inst.microphone = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED &&
+        inst.microphone = !recovery && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED &&
                 (inst.microphone || action == START || action == ENABLE_MICROPHONE)
-        inst.camera = checkSelfPermission(android.Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED &&
+        inst.camera = !recovery && checkSelfPermission(android.Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED &&
                 (inst.camera || action == START || action == ENABLE_CAMERA)
         if (Build.VERSION.SDK_INT >= 29) startForeground(10, notification(), foregroundTypes())
         else startForeground(10, notification())
@@ -653,7 +658,7 @@ class VmService : Service() {
                 romId = device.romId,
                 romName = null,
                 apiLevel = 0,
-                kind = recordKindOf(action.orEmpty()),
+                kind = recordKind,
                 status = RecordStatus.FAILED,
                 detail = reason + "（本次启动在创建会话之前被拒绝，所以没有客体日志）",
             )
@@ -679,7 +684,8 @@ class VmService : Service() {
             // rom 为 null 还能走到这里，说明上面「包真不在了」的拒绝分支没触发：
             // 原始包还在，只是还没解包（内置包首次使用 / 解包体被系统清掉）。
             // 这句是给用户看的准确文案；真正的解包在 worker 里的 ensureRomUsable()。
-            START -> if (selectedRom != null)
+            START -> if (recovery) "正在为 ${inst.name} 启动 Recovery。"
+            else if (selectedRom != null)
                 "正在启动 ${inst.name}（${selectedRom.name}）框架、私有 Binder 与原生显示。"
             else
                 "这个 ROM 还没准备好（尚未解包或解包体不完整）。正在解包后继续开机…"
@@ -691,7 +697,6 @@ class VmService : Service() {
             else -> "正在处理原生显示操作。"
         }
         if (!transfer) update(inst, "BUSY", operationStart) else publish(inst)
-        val recordKind = recordKindOf(action.orEmpty())
         inst.recordKind = recordKind
         if (action == START) {
             runCatching { VmRegistry.get(this).beginTaskWindow(inst.id, System.currentTimeMillis()) }
@@ -712,6 +717,7 @@ class VmService : Service() {
             // 本次操作的真实失败原因（没有失败 = null）。
             // 记录状态必须看它，不能看 inst.state：状态是"界面上的"，结果才是"做没做成"。
             var operationFailure: String? = null
+            var interruptedStart = false
             try {
                 if (inst.terminateRequested) throw SessionCancelled()
                 if (action == DELETE) {
@@ -725,7 +731,7 @@ class VmService : Service() {
                     kotlinx.coroutines.runBlocking { RecordCollector.awaitOperationArchives("rom") }
                     RecordCollector.appendOperation(this, inst.recordId, operationDevice, "integrity", "check_completed", "ROM解包体完整，可以继续准备实例")
                 }
-                val session = transferSession ?: sessionOf(inst, operationDevice, stopping = action == STOP)
+                val session = transferSession ?: sessionOf(inst, operationDevice, stopping = action == STOP, starting = action == START)
                 when (action) {
                     INSPECT -> update(inst, if (session.alive) "RUNNING" else "IDLE", session.inspect())
                     CHECK_DESKTOP -> update(inst, "IDLE", session.checkDesktop())
@@ -734,7 +740,7 @@ class VmService : Service() {
                         if (inst.stopRequested.get()) throw SessionCancelled()
                         if (!session.alive) {
                             val launchRecord = inst.recordId
-                            session.start { stage, message ->
+                            session.start(recovery) { stage, message ->
                                 RecordCollector.appendOperation(this, launchRecord, operationDevice, "startup", stage, message)
                             }
                             inst.runningSince = System.currentTimeMillis()
@@ -744,7 +750,8 @@ class VmService : Service() {
                         inst.window = session.window
                         inst.window?.let { windows[inst.id] = it } ?: windows.remove(inst.id)
                         update(inst, "RUNNING",
-                            "${inst.name} 已启动 · ${session.rom.name} 系统服务")
+                            if (session.isRecovery) "${inst.name} 已启动 · Skyward Recovery"
+                            else "${inst.name} 已启动 · ${session.rom.name} 系统服务")
                     }
                     STOP -> {
                         inst.runningSince = 0L
@@ -752,7 +759,8 @@ class VmService : Service() {
                         inst.window = null
                         session.close()
                         finishRuntimeStats(inst.id)
-                        update(inst, "IDLE", inst.name + " 已关机。")
+                        if (command.hasExtra("restartRecovery")) update(inst, "BUSY", "正在重新启动虚拟机")
+                        else update(inst, "IDLE", inst.name + " 已关机。")
                     }
                     ENABLE_MICROPHONE -> update(inst, if (session.alive) "RUNNING" else "IDLE",
                         if (inst.microphone) "麦克风已开启。请在 ${inst.name} 内允许应用录音。" else "请先允许 " + appLabel + " 使用麦克风。")
@@ -804,9 +812,11 @@ class VmService : Service() {
                     }
                 }
             } catch (cancel: SessionCancelled) {
+                interruptedStart = action == START
                 RecordCollector.appendOperation(this, inst.recordId, inst.device, "operation", "cancelled", cancel.message ?: "用户取消")
                 update(inst, "IDLE", inst.name + " 已关机。")
             } catch (cancel: me.kanadex.geometryos.rom.RomCancelled) {
+                interruptedStart = action == START
                 RecordCollector.appendOperation(this, inst.recordId, inst.device, "operation", "cancelled", cancel.message ?: "用户取消")
                 update(inst, "IDLE", "${inst.name} 已取消。")
             } catch (failure: Exception) {
@@ -826,7 +836,7 @@ class VmService : Service() {
                 val cancelled = synchronized(inst.taskControl) {
                     inst.finishingTask = true
                     inst.activeWorker = null
-                    inst.terminateRequested
+                    inst.terminateRequested || interruptedStart
                 }
                 Thread.interrupted()
                 val close = cancelled && action == START
@@ -874,7 +884,22 @@ class VmService : Service() {
                 // 非 STOP 的收尾（崩溃、进程退出）也要补结束时间；重复调用不覆盖。
                 if (inst.session?.alive != true && inst.runningSince > 0L) finishRuntimeStats(inst.id)
                 if (action == STOP || (action == START && inst.session?.alive != true)) endAuditSession(inst)
-                inst.busy.set(false)
+                if (action == STOP && command.hasExtra("restartRecovery") && inst.state == "BUSY" && !inst.deleted) {
+                    // 交给主线程连续交接忙标志，避免窗口收到一次关机完成。
+                    main.post {
+                        inst.busy.set(false)
+                        if (destroyed || inst.deleted) return@post
+                        if (inst.stopRequested.getAndSet(false)) {
+                            update(inst, "IDLE", inst.name + " 已关机。")
+                            stopForegroundIfIdle()
+                        } else {
+                            val next = Intent(this, VmService::class.java).setAction(START)
+                                .putExtra(EXTRA_INSTANCE, inst.id)
+                                .putExtra(EXTRA_RECOVERY, command.getBooleanExtra("restartRecovery", false))
+                            handleCommand(next, START, inst, inst.device)
+                        }
+                    }
+                } else inst.busy.set(false)
                 if (action != STOP && inst.stopRequested.getAndSet(false) && !inst.deleted) {
                     main.post {
                         startService(Intent(this, VmService::class.java).apply {
@@ -887,7 +912,7 @@ class VmService : Service() {
                     if (inst.session?.alive != true) {
                         inst.microphone = false
                         inst.camera = false
-                        stopForegroundIfIdle()
+                        if (!inst.busy.get()) stopForegroundIfIdle()
                     }
                     publish(inst)
                 }
@@ -941,6 +966,17 @@ class VmService : Service() {
             }
             if (inst.state != "RUNNING") continue
             val session = inst.session ?: continue
+            val exit = session.recoveryExit
+            if (exit != 0) {
+                main.post {
+                    if (!destroyed && inst.session === session && inst.state == "RUNNING" && !inst.busy.get()) {
+                        val stop = Intent(this, VmService::class.java).setAction(STOP).putExtra(EXTRA_INSTANCE, inst.id)
+                        if (exit == 3 || exit == 4) stop.putExtra("restartRecovery", exit == 4)
+                        handleCommand(stop, STOP, inst, inst.device)
+                    }
+                }
+                continue
+            }
             val error = runCatching { session.error() }.getOrDefault("")
             // 客体可能"一声不响"地死掉：没有错误文本，但会话已经不活了。
             val dead = !session.alive
@@ -1323,6 +1359,7 @@ class VmService : Service() {
                 }
             }
             putBoolean("windowReady", renderer != null)
+            putBoolean(EXTRA_RECOVERY, session?.isRecovery == true)
             putBoolean("frameReady", metrics[2] > 0 && metrics[16] == metrics[6])
             putLong("frames", metrics[1])
             putString("gpu", renderer?.description().orEmpty())

@@ -85,4 +85,54 @@ class RecordAuditBufferTest {
         assertTrue(archived.first().startsWith("["))
         assertTrue(archived.last().startsWith("["))
     }
+
+    @Test
+    fun `recovery record digests startup events and excludes previous guest logs`() = runBlocking {
+        val context = context()
+        val target = device("vm-recovery")
+        val runtime = File(context.filesDir, target.runtimeDir).apply { mkdirs() }
+        File(File(context.filesDir, target.root), "a9exec.log").apply {
+            parentFile?.mkdirs()
+            writeText("previous guest boot")
+        }
+        File(runtime, "framework-server.log").writeText("previous framework output")
+        File(runtime, "startup-events.log").writeText(
+            "[000.00s] BOOT    Android 15 startup\n" +
+                "[000.23s] RECOVERY image_sha256=fixture entry=home\n" +
+                "[006.41s] READY   Skyward recovery_frame_ready=1\n",
+        )
+        val id = requireNotNull(RecordCollector.begin(context, target, null, RecordKind.RECOVERY))
+        RecordCollector.appendOperation(context, id, target, "startup", "VERIFY", "Recovery · Skyward")
+        RecordCollector.finish(
+            context = context,
+            recordId = id,
+            device = target,
+            kind = RecordKind.RECOVERY,
+            status = RecordStatus.SUCCESS,
+            detail = "vm-recovery 已启动 · Skyward Recovery",
+        )
+        val record = requireNotNull(RecordStore.get(context).find(id))
+        assertEquals(3, record.eventCount)
+        val manifest = requireNotNull(RecordArchive.manifest(context, record))
+        val paths = manifest.files.map { it.path }.toSet()
+        assertTrue(manifest.complete)
+        assertTrue(paths.contains("vm/startup-events.log"))
+        assertTrue(paths.contains("key/operation.log"))
+        assertFalse(paths.any { it.contains("framework-") || it.endsWith("a9exec.log") })
+        val key = RecordArchive.readText(context, record, "key/operation.log")
+        assertTrue(key.contains("startup/VERIFY"))
+    }
+
+    @Test
+    fun `recovery readiness is a complete boot digest`() {
+        val lines = LogDigest.parse(
+            "[000.00s] BOOT    Android 15 startup\n" +
+                "[000.23s] RECOVERY image_sha256=fixture entry=home\n" +
+                "[006.41s] READY   Skyward recovery_frame_ready=1\n",
+        )
+        assertTrue(LogDigest.bootComplete(lines))
+        val milestones = LogDigest.milestones(lines)
+        assertTrue(milestones.any { it.contains("RECOVERY") })
+        assertTrue(milestones.any { it.contains("READY") })
+    }
 }

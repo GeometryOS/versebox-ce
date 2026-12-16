@@ -74,4 +74,15 @@ class SnapshotPlanTest {
         assertFalse(SnapshotPlan.wanted("rootfs/system/framework/framework.jar"))
         assertFalse(SnapshotPlan.wanted("vm/application-8891-1.log"))
     }
+
+    @Test
+    fun `recovery snapshots keep host evidence and exclude previous guest logs`() {
+        assertTrue(SnapshotPlan.wanted("vm/startup-events.log", includeGuestLogs = false))
+        assertTrue(SnapshotPlan.wanted("session-state.log", includeGuestLogs = false))
+        assertTrue(SnapshotPlan.wanted("key/operation.log", includeGuestLogs = false))
+        assertFalse(SnapshotPlan.wanted("vm/operation.log", includeGuestLogs = false))
+        assertFalse(SnapshotPlan.wanted("a9exec.log", includeGuestLogs = false))
+        assertFalse(SnapshotPlan.wanted("vm/framework-server.log", includeGuestLogs = false))
+        assertFalse(SnapshotPlan.wanted("native-window/gpu-host.log", includeGuestLogs = false))
+    }
 }

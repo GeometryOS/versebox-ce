@@ -403,7 +403,9 @@ object RecordCollector {
                 }?.let { "${it.path} (${it.reason})" }
             }
             val finalStatus = if (kind == RecordKind.COLLECT_LOGS && archiveFailure != null) RecordStatus.FAILED else status
-            val digest = if (kind == RecordKind.LAUNCH) readDigest(File(request.targetDir)) else Digest(null, null, false, 0)
+            val digest = if (kind == RecordKind.LAUNCH || kind == RecordKind.RECOVERY) {
+                readDigest(File(request.targetDir))
+            } else Digest(null, null, false, 0)
             val failure = if (finalStatus == RecordStatus.FAILED) {
                 if (kind == RecordKind.COLLECT_LOGS && archiveFailure != null) "日志归档失败：$archiveFailure" else
                     digest.failure ?: detail.lineSequence().firstOrNull { it.isNotBlank() }?.take(160) ?: "未给出原因"
@@ -501,7 +503,10 @@ object RecordCollector {
     private data class Digest(val failure: String?, val lastEvent: String?, val complete: Boolean, val count: Int)
 
     private fun readDigest(archive: File): Digest {
-        val file = archive.walkTopDown().firstOrNull { it.isFile && it.name == "startup-events.log" }
+        val file = archive.walkTopDown().firstOrNull {
+            it.isFile && it.name == "startup-events.log" &&
+                !it.relativeTo(archive).invariantSeparatorsPath.startsWith("buffers/")
+        }
             ?: return Digest(null, null, false, 0)
         val lines = LogDigest.parse(runCatching { file.readText() }.getOrDefault(""))
         return Digest(

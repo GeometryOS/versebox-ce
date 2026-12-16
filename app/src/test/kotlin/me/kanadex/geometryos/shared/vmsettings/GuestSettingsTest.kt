@@ -3,6 +3,11 @@
 package me.kanadex.geometryos.shared.vmsettings
 
 import io.a10vm.runtime.VmRegistry
+import io.a10vm.ui.boot.BootRestartBus
+import io.a10vm.ui.verse.VmRuntime
+import io.a10vm.ui.vm.VmActions
+import me.kanadex.geometryos.display.android.RecoveryPanel
+import me.kanadex.geometryos.recovery.RecoveryImages
 import io.a10vm.ui.settings.AppPreferences
 import io.a10vm.ui.settings.SettingsBackup
 import me.kanadex.geometryos.display.HostDisplay
@@ -67,6 +72,46 @@ class GuestSettingsTest {
         assertTrue(groups.all { (category, settings) -> settings.all { it.category == category } })
         assertEquals("显示", GuestSettingCategories.DISPLAY.title)
         assertNull(GuestSettingCategories.find("missing"))
+    }
+
+    @Test fun recoverySelectionAndBootRequestsStayWithTheirOwnInstances() {
+        val setting = GuestSettings.recovery
+        val token = alternative(setting)
+        val instances = listOf("android9", "android10", "android15", "android15").map { registry.create(it) }
+        fun effective(index: Int) = setting.resolve(GuestSettings.selection(
+            checkNotNull(registry.find(instances[index].id)), setting), preferences.guestDefaults.value)
+        assertEquals(RecoveryImages.FIRST, effective(0))
+        assertTrue(registry.setGuestSetting(instances.last().id, setting, RecoveryImages.FIRST))
+        assertTrue(preferences.setGuestDefault(setting.key, token))
+        assertEquals(listOf(token, token, token, RecoveryImages.FIRST), instances.indices.map(::effective))
+        assertFalse(preferences.setGuestDefault(setting.key, GuestSettings.FOLLOW))
+        assertFalse(registry.setGuestSetting(instances.first().id, setting, "../other"))
+        val options = setting.options(host, preferences.guestDefaults.value, true)
+        val rows = listOf(RecoveryImages.Image(RecoveryImages.FIRST, 0, true), RecoveryImages.Image(token, 50, false))
+        val panel = RecoveryPanel.create(rows, token, options)
+        assertEquals(listOf(GuestSettings.FOLLOW, RecoveryImages.FIRST, token),
+            panel.groups.flatMap { group -> group.items.map { it.token } })
+        assertFalse(panel.missing)
+        assertTrue(RecoveryPanel.create(rows.take(1), token, options).missing)
+        assertTrue(RecoveryPanel.create(rows.take(1), effective(2), options).missing)
+        assertFalse(RecoveryPanel.create(rows.take(1), effective(3), options).missing)
+        assertEquals(2, RecoveryPanel.create(rows, token, setting.options(host, emptyMap(), false)).groups.size)
+        val a = instances[2].id
+        val b = instances[3].id
+        BootRestartBus.request(a, true)
+        BootRestartBus.request(b)
+        assertEquals(false, BootRestartBus.consume(b))
+        assertEquals(true, BootRestartBus.consume(a))
+        assertNull(BootRestartBus.consume(a))
+        BootRestartBus.rememberRepair(a, true)
+        BootRestartBus.retry(a)
+        assertEquals(true, BootRestartBus.consume(a))
+        val running = VmRuntime(state = "RUNNING", recovery = true)
+        assertTrue(VmActions.canEnter(running))
+        assertTrue(VmActions.canStop(running))
+        assertFalse(VmActions.canStart(running))
+        assertFalse(VmActions.canImport(running))
+        assertEquals(1, VmActions.runningCount(mapOf(a to running)))
     }
 
     @Test fun patchingOneDeviceKeepsOtherInstancesAndOrderUntouched() {

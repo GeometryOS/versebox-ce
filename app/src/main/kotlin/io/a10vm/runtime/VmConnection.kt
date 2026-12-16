@@ -57,9 +57,10 @@ class VmConnection(
         remote = null
     }
 
-    fun perform(action: String, uri: String? = null, instance: String) {
+    fun perform(action: String, uri: String? = null, instance: String, recovery: Boolean = false) {
         context.startForegroundService(Intent(context, VmService::class.java).setAction(action).apply {
             putExtra(VmService.EXTRA_INSTANCE, instance)
+            putExtra(VmService.EXTRA_RECOVERY, recovery)
             if (uri != null) putExtra("uri", uri)
         })
     }

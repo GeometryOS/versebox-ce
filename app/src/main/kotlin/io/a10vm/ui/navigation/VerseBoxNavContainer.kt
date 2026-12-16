@@ -138,7 +138,7 @@ fun VerseBoxNavContainer(uiState: ThemeState, mainContent: @Composable () -> Uni
     // 启动窗口不重建（同一个 Activity 实例、同一段日志接在后面）。
     LaunchedEffect(appState.vmRestartRequest) {
         val id = appState.consumeVmRestart() ?: return@LaunchedEffect
-        BootRestartBus.request(id)
+        BootRestartBus.retry(id)
         val device = appState.device(id) ?: return@LaunchedEffect
         if (!BootLauncher.bringVmToFront(context, device)) {
             openDesktop(context, device, appState.romOf(device))

@@ -74,6 +74,7 @@ data class VmRuntime(
     val disconnected: Boolean = false,
     /** 用户已经请求停止，服务正在收尾（启动中也能停）。 */
     val stopping: Boolean = false,
+    val recovery: Boolean = false,
 ) {
     val running: Boolean get() = state == "RUNNING"
     val failed: Boolean get() = state == "ERROR"
@@ -388,9 +389,9 @@ class AppState(private val context: Context) {
 
     // ------------------------------------------------------------- 动作
 
-    fun requestVmStart(id: String) {
+    fun requestVmStart(id: String, recovery: Boolean = false) {
         cancelChildLimitProbe()
-        io.a10vm.ui.boot.BootRestartBus.request(id)
+        io.a10vm.ui.boot.BootRestartBus.request(id, recovery)
     }
 
     // 这里曾经有 ensureRomReady()（创建前就地解包）与 romGate()（创建前拦一道），两个都删了：
@@ -686,6 +687,7 @@ class AppState(private val context: Context) {
             detail = data.getString("detail").orEmpty(),
             busy = data.getBoolean("busy"),
             stopping = data.getBoolean("stopping"),
+            recovery = data.getBoolean(VmService.EXTRA_RECOVERY),
             windowReady = data.getBoolean("windowReady"),
             frameReady = data.getBoolean("frameReady"),
             runningSince = data.getLong("runningSince"),

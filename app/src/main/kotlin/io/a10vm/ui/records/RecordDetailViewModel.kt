@@ -45,7 +45,7 @@ data class RecordDetailState(
     val canExport: Boolean = false,
     val canTerminate: Boolean = false,
 ) {
-    val terminationMessage: String get() = if (record?.kind == RecordKind.LAUNCH) {
+    val terminationMessage: String get() = if (record?.kind == RecordKind.LAUNCH || record?.kind == RecordKind.RECOVERY) {
         "将中止启动并关闭这台虚拟机。"
     } else {
         "将中止当前任务，已发布的文件会保留。"
