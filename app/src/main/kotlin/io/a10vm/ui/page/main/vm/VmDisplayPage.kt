@@ -21,6 +21,14 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import me.kanadex.geometryos.display.android.RecoveryPanel
+import me.kanadex.geometryos.recovery.RecoveryImages
+import io.a10vm.ui.page.main.widget.setting.ExpressiveBackButton
+import io.a10vm.ui.page.main.widget.setting.BaseWidget
+import io.a10vm.ui.page.main.widget.setting.PageLoadingIndicator
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -59,7 +67,7 @@ import me.kanadex.geometryos.display.android.rememberGuestSettingViewModel
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun VmDisplayPage(id: String?, useBlur: Boolean, settingKey: String? = GuestSettings.resolution.key) {
+fun VmDisplayPage(id: String?, useBlur: Boolean, settingKey: String? = GuestSettings.resolution.key, manage: Boolean = false) {
     val navigator = LocalNavigator.current
     val context = LocalContext.current
     val appState = LocalAppState.current
@@ -67,8 +75,20 @@ fun VmDisplayPage(id: String?, useBlur: Boolean, settingKey: String? = GuestSett
     if (id == null && setting?.canFollowGlobal == false) return
     val viewModel = setting?.let { rememberGuestSettingViewModel(id, it) }
     val state = viewModel?.state?.collectAsStateWithLifecycle()?.value
-    val title = setting?.title ?: GuestSettings.GLOBAL_TITLE
-    val introduction = if (setting == null) GuestSettings.GLOBAL_INTRODUCTION else setting.introduction
+    val title = if (manage) RecoveryImages.TITLE else setting?.title ?: GuestSettings.GLOBAL_TITLE
+    val introduction = when {
+        manage -> RecoveryPanel.GUIDE
+        setting == null -> GuestSettings.GLOBAL_INTRODUCTION
+        else -> setting.introduction
+    }
+    val recovery = setting === GuestSettings.recovery
+    val picker = if (recovery) rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) viewModel?.dispatch(GuestSettingAction.ImportRecovery(uri))
+    } else null
+    if (recovery) LifecycleResumeEffect(viewModel) {
+        viewModel?.dispatch(GuestSettingAction.RefreshRecovery)
+        onPauseOrDispose { }
+    }
     val defaults by rememberAppPreferences().guestDefaults.collectAsStateWithLifecycle()
     val host = rememberGuestSettingsHost()
     val topAppBarState = rememberTopAppBarState()
@@ -97,8 +117,11 @@ fun VmDisplayPage(id: String?, useBlur: Boolean, settingKey: String? = GuestSett
                 title = { Text(title) },
                 scrollBehavior = scrollBehavior,
                 navigationIcon = {
-                    IconButton(onClick = { navigator.pop() }) {
-                        Icon(AppIcons.ArrowBack, contentDescription = "返回")
+                    ExpressiveBackButton { navigator.pop() }
+                },
+                actions = {
+                    if (picker != null) IconButton(onClick = { picker.launch(arrayOf("*/*")) }) {
+                        Icon(AppIcons.Download, contentDescription = RecoveryPanel.IMPORT)
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -131,6 +154,33 @@ fun VmDisplayPage(id: String?, useBlur: Boolean, settingKey: String? = GuestSett
                                         title = entry.title,
                                         description = entry.summary(entry.globalToken(defaults[entry.key]), host),
                                         onClick = { navigator.push(Route.GuestSetting(entry.key)) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (recovery && state != null) {
+                val panel = state.recovery
+                if (panel == null && state.error == null) item {
+                    PageLoadingIndicator(RecoveryPanel.LOADING, Modifier.fillParentMaxSize())
+                }
+                if (!manage && panel?.missing == true) item { InfoTipCard(text = RecoveryPanel.MISSING) }
+                panel?.groups?.forEach { group ->
+                    item(key = "recovery-" + group.title) {
+                        SegmentedColumn(modifier = Modifier.animateItem(), title = group.title) {
+                            if (group.items.isEmpty()) item {
+                                BaseWidget(title = RecoveryPanel.EMPTY, iconPlaceholder = false)
+                            }
+                            group.items.forEach { option ->
+                                item(key = option.token) {
+                                    if (manage) BaseWidget(title = option.title, description = option.summary, icon = AppIcons.Update)
+                                    else RadioButtonWidget(
+                                        title = option.title,
+                                        description = option.summary,
+                                        selected = option.token == state.selected,
+                                        enabled = state.savingToken != option.token,
+                                        onClick = { viewModel.dispatch(GuestSettingAction.Select(option.token)) },
                                     )
                                 }
                             }

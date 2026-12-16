@@ -3,6 +3,8 @@
 package me.kanadex.geometryos.rom
 
 import java.io.File
+import java.nio.file.AccessDeniedException
+import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.zip.ZipFile
 
@@ -135,7 +137,7 @@ class RomExtractor(
                 if (!target.renameTo(trash)) throw RomException("无法替换旧解包目录：" + dirName)
                 trash.deleteRecursively()
             }
-            if (!tmp.renameTo(target)) throw RomException("无法落盘解包目录：" + dirName)
+            publish(tmp, target, isCancelled)
             // 旧布局里如果是同一份内容，指纹目录写好之后把它删掉，同一份内容不留两份。
             retireLegacyDir(key, properties.payloadSha256)
             return target
@@ -161,6 +163,27 @@ class RomExtractor(
         if (own.isEmpty() || own != payloadSha256) return
         val trash = layout.trashDir(key, System.currentTimeMillis())
         if (legacy.renameTo(trash)) trash.deleteRecursively()
+    }
+
+    private fun publish(tmp: File, target: File, isCancelled: () -> Boolean) {
+        val message = "无法落盘解包目录：" + target.name
+        if (File.separatorChar != '\\') {
+            if (!tmp.renameTo(target)) throw RomException(message)
+            return
+        }
+        // Windows 上短暂占用目录下的文件就会阻止改名。只重试拒绝访问，目标已存在时绝不替换。
+        for (attempt in 0..5) {
+            if (isCancelled()) throw RomCancelled()
+            try {
+                Files.move(tmp.toPath(), target.toPath())
+                return
+            } catch (failure: AccessDeniedException) {
+                if (attempt == 5 || !tmp.isDirectory || target.exists()) throw RomException(message, failure)
+                Thread.sleep(20L shl attempt)
+            } catch (failure: java.io.IOException) {
+                throw RomException(message, failure)
+            }
+        }
     }
 
     private fun copyEntry(zip: ZipFile, name: String, target: File) {

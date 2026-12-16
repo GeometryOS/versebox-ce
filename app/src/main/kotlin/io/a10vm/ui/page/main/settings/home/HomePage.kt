@@ -159,6 +159,18 @@ fun HomePage(
             item {
                 SegmentedColumn {
                     item {
+                        io.a10vm.ui.page.main.widget.setting.NavigationItemWidget(
+                            icon = io.a10vm.ui.icons.AppIcons.Update,
+                            title = me.kanadex.geometryos.recovery.RecoveryImages.TITLE,
+                            description = "查看内置镜像或导入恢复镜像",
+                            onClick = { navigator.push(Route.RecoveryList) },
+                        )
+                    }
+                }
+            }
+            item {
+                SegmentedColumn {
+                    item {
                         io.a10vm.ui.page.main.widget.setting.NavigationItemWidget(icon = io.a10vm.ui.icons.AppIcons.Save,
                             title = "备份管理", description = backupState.backupCountSummary.orEmpty(),
                             onClick = { navigator.push(Route.BackupList()) })

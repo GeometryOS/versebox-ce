@@ -17,6 +17,42 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  recovery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-android
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            vm-recovery/build/skyward-*.zip
+            vm-recovery/build/cargo
+          key: skyward-${{ runner.os }}-${{ hashFiles('vm-recovery/prepare.py', 'vm-recovery/skyward/Cargo.*', 'vm-recovery/skyward/*.rs') }}
+      - name: 构建恢复镜像并验证原生后端
+        run: |
+          set -euo pipefail
+          test -x "$(command -v python3)"
+          test -x "$(command -v rustup)"
+          test -x "$ANDROID_HOME/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android28-clang"
+          rustup toolchain install 1.100.0 --profile minimal --target aarch64-linux-android
+          python3 vm-recovery/prepare.py --test
+          ./gradlew --no-daemon --console=plain :vm-recovery:test
+      - uses: ./.github/actions/test-report
+        if: always()
+        with:
+          artifact-name: app-test-results-recovery
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tested-recovery
+          path: vm-recovery/build/assets/recovery/
+          if-no-files-found: error
+
   # 纯 JVM 策略库：不碰 Android 运行时，失败面是版本比较、分组与文案契约。
   policy:
     runs-on: ubuntu-24.04
@@ -56,7 +92,8 @@ jobs:
         run: |
           set -euo pipefail
           ./gradlew --no-daemon --console=plain \
-            :guest-runtime:testDebugUnitTest :app:testDebugUnitTest \
+            :app:verifyClientUi :guest-runtime:testDebugUnitTest :app:testDebugUnitTest \
+            -x :app:verifyRecoveryAssets \
             -x :app:stageRomAssets -x :app:verifyRomAssets -PciSkipNativeVerify=true
       - uses: ./.github/actions/test-report
         with:

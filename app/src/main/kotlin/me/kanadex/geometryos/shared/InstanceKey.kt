@@ -15,3 +15,4 @@ object InstanceKey {
         .digest(id.toByteArray(Charsets.UTF_8))
         .joinToString("") { "%02x".format(it.toInt() and 255) }
 }
+

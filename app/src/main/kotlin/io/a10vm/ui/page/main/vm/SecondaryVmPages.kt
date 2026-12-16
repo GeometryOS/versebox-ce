@@ -280,6 +280,8 @@ fun VmManagePage(id: String, useBlur: Boolean) {
     val displaySummary = guestSettingSummary(device, GuestSettings.resolution)
     val screenOff = GuestSettings.backgroundScreenOff
     val screenOffSummary = guestSettingSummary(device, screenOff)
+    val recovery = GuestSettings.recovery
+    val recoverySummary = guestSettingSummary(device, recovery)
 
     Scaffold(
         modifier = Modifier
@@ -456,7 +458,7 @@ fun VmManagePage(id: String, useBlur: Boolean) {
             // 5. 操作分组。「运行」的第一行固定是 ROM 版本管理（docs/rom-package/14-版本管理/01 §2）：
             //    它是"换系统"的入口，排在诊断类动作之前。
             item {
-                SegmentedColumn(title = "运行") {
+                SegmentedColumn(title = recovery.category.title) {
                     item {
                         NavigationItemWidget(
                             icon = AppIcons.Android,
@@ -464,6 +466,14 @@ fun VmManagePage(id: String, useBlur: Boolean) {
                             description = romVersionSummary,
                             // 与 Miuix 分支、与「分辨率」页同一条路径：直接 push 一个 NavPage，走标准转场。
                             onClick = { navigator.push(Route.VmRomVersion(id)) },
+                        )
+                    }
+                    item {
+                        NavigationItemWidget(
+                            icon = AppIcons.guestSetting(recovery.key),
+                            title = recovery.title,
+                            description = recoverySummary,
+                            onClick = { navigator.push(Route.GuestSetting(recovery.key, id)) },
                         )
                     }
                     item {

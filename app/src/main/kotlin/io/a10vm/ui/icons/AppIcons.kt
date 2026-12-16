@@ -219,6 +219,7 @@ object AppIcons {
 
     /** 设置行图标按注册键取，未单独指定的一律用显示图标。 */
     fun guestSetting(key: String): ImageVector = when (key) {
+        me.kanadex.geometryos.shared.vmsettings.GuestSettings.recovery.key -> Update
         me.kanadex.geometryos.shared.vmsettings.GuestSettings.backgroundScreenOff.key -> ScreenOff
         else -> Display
     }

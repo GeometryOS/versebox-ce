@@ -17,6 +17,7 @@
             <option value="$PROJECT_DIR$/native-display" />
             <option value="$PROJECT_DIR$/phantom-probe" />
             <option value="$PROJECT_DIR$/vm-display" />
+            <option value="$PROJECT_DIR$/vm-recovery" />
             <option value="$PROJECT_DIR$/vm-rom" />
           </set>
         </option>

@@ -3,6 +3,7 @@
 package me.kanadex.geometryos.shared.vmsettings
 
 import io.a10vm.runtime.VmDevice
+import me.kanadex.geometryos.recovery.RecoveryImages
 import org.json.JSONObject
 import me.kanadex.geometryos.display.HostDisplay
 import me.kanadex.geometryos.display.VmDisplayMode
@@ -78,7 +79,8 @@ internal class GuestDisplayPowerPolicy {
 
 internal object GuestSettingCategories {
     val DISPLAY = GuestSettingCategory("display", VmDisplayTexts.GROUP, 10)
-    val all = listOf(DISPLAY).sortedBy { it.order }.also { categories ->
+    val RUN = GuestSettingCategory("run", "运行", 20)
+    val all = listOf(DISPLAY, RUN).sortedBy { it.order }.also { categories ->
         require(categories.distinctBy { it.key }.size == categories.size)
     }
 
@@ -122,7 +124,18 @@ internal object GuestSettings {
         describe = { token, _ -> screenOffOptions.first { it.token == token }.title },
     )
 
-    val all = listOf(resolution, backgroundScreenOff).also { settings ->
+    val recovery = GuestSetting(
+        key = "recovery",
+        title = "Recovery",
+        category = GuestSettingCategories.RUN,
+        introduction = "选择下次进入恢复模式时使用的镜像。关机后，从虚拟机管理页右上角启动 Recovery。清除和文件操作会直接修改这台虚拟机的数据，请先备份。",
+        defaultToken = RecoveryImages.FIRST,
+        accepts = RecoveryImages::accepts,
+        choices = { listOf(GuestSettingOption(RecoveryImages.FIRST, RecoveryImages.title(RecoveryImages.FIRST))) },
+        describe = { token, _ -> RecoveryImages.title(token) },
+    )
+
+    val all = listOf(resolution, backgroundScreenOff, recovery).also { settings ->
         require(settings.distinctBy { it.key }.size == settings.size)
     }
     val global = all.filter { it.canFollowGlobal }
@@ -145,6 +158,7 @@ internal object GuestSettings {
 
     fun selection(device: VmDevice, setting: GuestSetting): String? =
         if (setting === resolution) device.displayMode else device.guestSettings[setting.key]
+            ?: FOLLOW.takeIf { setting === recovery }
 
     /** 已落库的单台实例设置回填到内存列表：只替换这一条，其余元素保持原实例。 */
     fun patchDevice(devices: List<VmDevice>, updated: VmDevice): List<VmDevice> {

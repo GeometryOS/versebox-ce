@@ -239,6 +239,8 @@ fun MiuixVmManagePage(id: String, useBlur: Boolean) {
     val displaySummary = guestSettingSummary(device, GuestSettings.resolution)
     val screenOff = GuestSettings.backgroundScreenOff
     val screenOffSummary = guestSettingSummary(device, screenOff)
+    val recovery = GuestSettings.recovery
+    val recoverySummary = guestSettingSummary(device, recovery)
 
     MiuixSettingsScaffold(
         title = device?.name ?: "虚拟机",
@@ -333,7 +335,7 @@ fun MiuixVmManagePage(id: String, useBlur: Boolean) {
         }
 
         // 5. 操作分组。「运行」的第一行固定是 ROM 版本管理（docs/rom-package/14-版本管理/01 §2）。
-        miuixSection("运行") {
+        miuixSection(recovery.category.title) {
             BasicComponent(
                 title = me.kanadex.geometryos.rom.RomTexts.VERSION_ENTRY_TITLE,
                 summary = romVersionSummary,
@@ -341,6 +343,11 @@ fun MiuixVmManagePage(id: String, useBlur: Boolean) {
                 // 不许走 AppState 请求：请求路径为了回到 Main 会先 popUntil 再 push，
                 // 用户看到的是硬切、没有转场（docs/ui-rework/01 §1.1 第 3 条）。
                 onClick = { navigator.push(Route.VmRomVersion(id)) },
+            )
+            BasicComponent(
+                title = recovery.title,
+                summary = recoverySummary,
+                onClick = { navigator.push(Route.GuestSetting(recovery.key, id)) },
             )
             BasicComponent(
                 title = "检查运行环境",

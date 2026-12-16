@@ -327,6 +327,13 @@ fun VerseBoxNavContainer(uiState: ThemeState, mainContent: @Composable () -> Uni
                     else io.a10vm.ui.page.main.vm.VmDisplayPage(null, useBlur, null)
                 }
             }
+            entry<Route.RecoveryList>(swipeDismiss = swipeBackDirection) {
+                VerseBoxNavEntry(interceptPredictiveBack, onBack) {
+                    val setting = me.kanadex.geometryos.shared.vmsettings.GuestSettings.recovery
+                    if (uiState.useMiuix) io.a10vm.ui.page.miuix.vm.MiuixVmDisplayPage(null, useBlur, setting.key, true)
+                    else io.a10vm.ui.page.main.vm.VmDisplayPage(null, useBlur, setting.key, true)
+                }
+            }
             entry<Route.GuestSetting>(swipeDismiss = swipeBackDirection) { key ->
                 VerseBoxNavEntry(interceptPredictiveBack, onBack) {
                     if (uiState.useMiuix) io.a10vm.ui.page.miuix.vm.MiuixVmDisplayPage(key.vmId, useBlur, key.key)

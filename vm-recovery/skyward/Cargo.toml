@@ -1,0 +1,27 @@
+[package]
+name = "versebox-recovery"
+version = "1.0.0"
+edition = "2024"
+license = "GPL-3.0-only"
+
+[lib]
+crate-type = ["cdylib"]
+path = "recovery.rs"
+
+[dependencies]
+anyhow = "1"
+skyward-ui = { path = "../build/upstream/crates/skyward-ui" }
+skyward-info = { path = "../build/upstream/crates/skyward-info" }
+skyward-files = { path = "../build/upstream/crates/skyward-files" }
+skyward-vab = { path = "../build/upstream/crates/skyward-vab" }
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni-sys = "0.4.1"
+
+[profile.release]
+opt-level = "s"
+strip = true
+codegen-units = 1
+
+[profile.release.package.skyward-ui]
+opt-level = 3

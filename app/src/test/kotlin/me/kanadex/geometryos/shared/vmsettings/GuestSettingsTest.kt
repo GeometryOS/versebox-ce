@@ -21,6 +21,10 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class GuestSettingsTest {
+    private fun alternative(setting: GuestSetting): String =
+        if (setting == GuestSettings.recovery) "ab".repeat(32)
+        else setting.options(host, emptyMap(), false).first { it.token != setting.defaultToken }.token
+
     private val context = RuntimeEnvironment.getApplication()
     private val registry = VmRegistry.get(context)
     private val preferences = AppPreferences.get(context)
@@ -28,7 +32,7 @@ class GuestSettingsTest {
 
     @Test fun registeredDefaultsApplyToNewAndFollowingInstancesAndSurviveSettingsRestore() {
         val alternatives = GuestSettings.global.associateWith { setting ->
-            setting.options(host, emptyMap(), false).first { it.token != setting.defaultToken }.token
+            alternative(setting)
         }
         for ((setting, token) in alternatives) assertTrue(preferences.setGuestDefault(setting.key, token))
         val following = registry.create("android10")
@@ -56,10 +60,11 @@ class GuestSettingsTest {
 
     @Test fun categoriesGroupRegisteredSettingsInOrder() {
         val groups = GuestSettings.globalByCategory
-        assertEquals(listOf(GuestSettingCategories.DISPLAY), groups.map { it.first })
-        val display = groups.single().second
+        assertEquals(listOf(GuestSettingCategories.DISPLAY, GuestSettingCategories.RUN), groups.map { it.first })
+        val display = groups.first().second
         assertEquals(listOf(GuestSettings.resolution, GuestSettings.backgroundScreenOff), display)
-        assertTrue(GuestSettings.global.all { setting -> setting.category == GuestSettingCategories.DISPLAY })
+        assertEquals(listOf(GuestSettings.recovery), groups.last().second)
+        assertTrue(groups.all { (category, settings) -> settings.all { it.category == category } })
         assertEquals("显示", GuestSettingCategories.DISPLAY.title)
         assertNull(GuestSettingCategories.find("missing"))
     }
@@ -127,11 +132,13 @@ class GuestSettingsTest {
             db.version = 4
         }
         val defaults = GuestSettings.global.associate { setting ->
-            setting.key to setting.options(host, emptyMap(), false).first { it.token != setting.defaultToken }.token
+            setting.key to alternative(setting)
         }
         val implicit = checkNotNull(registry.find("implicit"))
         val fixed = checkNotNull(registry.find("fixed"))
         assertTrue(implicit.guestSettings.isEmpty())
+        assertEquals(alternative(GuestSettings.recovery),
+            GuestSettings.recovery.resolve(GuestSettings.selection(implicit, GuestSettings.recovery), defaults))
         assertEquals(VmDisplayMode.NativePortrait, DisplaySettings.effectiveMode(implicit, defaults))
         assertEquals(VmDisplayMode.NativeLandscape, DisplaySettings.effectiveMode(fixed, defaults))
         assertTrue(GuestSettings.shouldScreenOff(GuestSettings.selection(implicit, GuestSettings.backgroundScreenOff), defaults))

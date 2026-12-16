@@ -6,12 +6,51 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import gzip
+import struct
 import zipfile
 
 LIB = "lib/arm64-v8a/"
 RENDERER = "liba15vm-desktop-window.so"
 ALIAS = "liba10vm-desktop-window.so"
 MANIFEST = "assets/native-display-inputs.json"
+
+
+def verify_recovery(archive):
+    image = archive.read("assets/recovery/skyward.img")
+    expected, program = archive.read("assets/recovery/skyward.sha256").decode("ascii").splitlines()
+    if hashlib.sha256(image).hexdigest() != expected or image[:8] != b"ANDROID!":
+        raise ValueError("invalid recovery image")
+    size = struct.unpack_from("<I", image, 12)[0]
+    if struct.unpack_from("<I", image, 40)[0] != 3 or not size:
+        raise ValueError("expected recovery boot v3 ramdisk")
+    ramdisk = gzip.decompress(image[4096:4096 + size])
+    files = {}
+    pos = 0
+    while pos < len(ramdisk):
+        header = ramdisk[pos:pos + 110]
+        if header[:6] != b"070701":
+            raise ValueError("invalid recovery cpio header")
+        length, namesize = int(header[54:62], 16), int(header[94:102], 16)
+        pos += 110
+        name = ramdisk[pos:pos + namesize - 1].decode("ascii")
+        pos = (pos + namesize + 3) & ~3
+        if name == "TRAILER!!!":
+            break
+        if name in files:
+            raise ValueError("duplicate recovery member")
+        files[name] = ramdisk[pos:pos + length]
+        pos = (pos + length + 3) & ~3
+    elf = files["system/bin/recovery"]
+    if (hashlib.sha256(elf).hexdigest() != program or elf[:6] != b"\x7fELF\x02\x01"
+            or elf[16:20] != b"\x03\x00\xb7\x00" or files["skyward/entry"] != b"home"):
+        raise ValueError("recovery program or entry mismatch")
+    for method in (b"open", b"step", b"close"):
+        if b"Java_me_kanadex_geometryos_recovery_Skyward_" + method + b"\x00" not in elf:
+            raise ValueError("missing Skyward JNI entry")
+    for font in ("MiSansVF.ttf", "KirkMono-Regular.ttf"):
+        if not files["skyward/" + font]:
+            raise ValueError("missing recovery font")
 
 
 def verify(apk: Path) -> None:
@@ -26,6 +65,7 @@ def verify(apk: Path) -> None:
         missing = sorted(required - unique)
         if missing:
             raise ValueError("missing required members: " + ", ".join(missing))
+        verify_recovery(archive)
         a9_linker = archive.read(LIB + "liba9vm-source-linker.so")
         if len(a9_linker) < 20 or a9_linker[:7] != b"\x7fELF\x02\x01\x01" or a9_linker[18:20] != b"\xb7\x00":
             raise ValueError("A9 resident linker is not a little-endian AArch64 ELF")

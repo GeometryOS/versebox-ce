@@ -96,7 +96,7 @@ android {
 
     androidResources {
         // 内置 ROM 的 zip 已经是 deflate 过的，再压一次只会把构建时间翻倍、体积不变。
-        noCompress += listOf("zip")
+        noCompress += listOf("zip", "img")
     }
     // jniLibs 与 assets 由 :native-display 和 :guest-runtime 两个库模块合并进来。
     // Rust品牌动态库由本模块任务生成到 build/generated/rust-jniLibs。
@@ -213,6 +213,7 @@ dependencies {
     // ROM 契约与版本管理策略库
     implementation(project(":vm-rom"))
     implementation(project(":guest-file-transfer"))
+    implementation(project(":vm-recovery"))
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
@@ -1230,9 +1231,44 @@ val verifyRomAssets = tasks.register("verifyRomAssets") {
 }
 
 android.sourceSets.getByName("main").assets.directories.add(romAssetsRoot.absolutePath)
+val recoveryAssets = project(":vm-recovery").layout.buildDirectory.dir("assets").get().asFile
+android.sourceSets.getByName("main").assets.directories.add(recoveryAssets.absolutePath)
+val verifyRecoveryAssets = tasks.register("verifyRecoveryAssets") {
+    if (providers.gradleProperty("recoveryFromTestJob").orNull != "true") dependsOn(":vm-recovery:prepareRecovery")
+    inputs.dir(recoveryAssets)
+    doLast {
+        val expected = recoveryAssets.resolve("recovery/skyward.sha256").readLines().first()
+        val image = recoveryAssets.resolve("recovery/skyward.img")
+        check(MessageDigest.getInstance("SHA-256").digest(image.readBytes()).joinToString("") { "%02x".format(it) } == expected) {
+            "Skyward Recovery 镜像校验失败"
+        }
+    }
+}
 // 旧格式（如果配置里登记了）的 assets 暂存目录；没登记时目录不存在，AGP 会忽略
 android.sourceSets.getByName("main").assets.directories.add(romLegacyAssetsRoot.absolutePath)
 // APK 的 lib/：唯一来源是 rom-dist/apk-libs（resident tar / ROM 清单 / 旧格式 jniLibs 都汇到这里）
 android.sourceSets.getByName("main").jniLibs.directories.add(romDistJniRoot.absolutePath)
 
-tasks.named("preBuild") { dependsOn(verifyRomAssets) }
+tasks.named("preBuild") { dependsOn(verifyRomAssets, verifyRecoveryAssets) }
+
+// 页面必须归到同一个源码树。既有版式文件逐个登记，不能按整个业务包放行。
+val verifyClientUi by tasks.registering {
+    val sources = fileTree("src/main/kotlin") {
+        include("**/*.kt")
+        exclude("io/a10vm/ui/**", "me/kanadex/versebox/brand/VerseBoxLogo.kt",
+            "me/kanadex/geometryos/backup/ui/main/BackupPage.kt",
+            "me/kanadex/geometryos/backup/ui/miuix/MiuixBackupPage.kt",
+            "me/kanadex/geometryos/transfer/GuestImportPages.kt",
+            "me/kanadex/geometryos/transfer/GuestExportPages.kt")
+    }
+    inputs.files(sources)
+    doLast {
+        val layout = Regex("""(?m)^import (?:androidx\.compose\.foundation\.(?:layout|lazy)|androidx\.compose\.material3\.|top\.yukonga\.miuix\.kmp\.basic\.)""")
+        val pages = sources.filter { source ->
+            val code = source.readText()
+            "@Composable" in code && layout.containsMatchIn(code)
+        }
+        check(pages.isEmpty()) { "客户端页面应位于 io/a10vm/ui 目录下，发现 $pages" }
+    }
+}
+tasks.named("check") { dependsOn(verifyClientUi) }

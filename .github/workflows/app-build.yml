@@ -60,11 +60,15 @@ jobs:
           name: build-rom-staging
           path: app/build
       - uses: ./.github/actions/build-host-renderer
+      - uses: actions/download-artifact@v4
+        with:
+          name: tested-recovery
+          path: vm-recovery/build/assets/recovery
       - name: 构建 Debug APK
         run: |
           set -euo pipefail
           ./gradlew --no-daemon --console=plain \
-            :app:assembleDebug -x :app:stageRomAssets \
+            :app:assembleDebug -x :app:stageRomAssets -PrecoveryFromTestJob=true \
             -PverseboxRomStrict=true -PnativeDisplayPrepared=build/ci-renderer/artifacts/native-display
           python3 tools/verify-app-apk.py app/build/outputs/apk/debug/*.apk
       - name: 上传 Debug APK

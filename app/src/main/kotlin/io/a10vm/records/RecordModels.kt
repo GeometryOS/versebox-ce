@@ -74,6 +74,8 @@ enum class RecordKind(val label: String) {
      * path_mapping_created、path_mapping_updated、path_mapping_deleted。
      */
     PATH_MAPPING("路径映射"),
+    RECOVERY("启动 Recovery"),
+    RECOVERY_IMPORT("导入 Recovery"),
 }
 
 enum class RecordStatus(val label: String) {

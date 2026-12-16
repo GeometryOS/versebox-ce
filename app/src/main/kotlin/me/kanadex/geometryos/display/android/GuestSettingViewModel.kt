@@ -3,6 +3,12 @@
 package me.kanadex.geometryos.display.android
 
 import android.content.Context
+import android.net.Uri
+import io.a10vm.records.RecordCollector
+import io.a10vm.records.RecordKind
+import io.a10vm.records.RecordStatus
+import java.io.File
+import me.kanadex.geometryos.recovery.RecoveryImages
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -53,6 +59,7 @@ internal fun guestSettingSummary(device: VmDevice?, setting: GuestSetting): Stri
  * 按 [working] 决定盖不盖「正在进行中，请稍候...」。
  */
 internal data class GuestSettingState(
+    val recovery: RecoveryPanel? = null,
     val customText: String = "",
     val canSaveCustom: Boolean = false,
     val selected: String? = null,
@@ -70,8 +77,37 @@ internal data class GuestSettingState(
 
 private data class GuestSettingDerivation(val token: String, val options: List<GuestSettingOption>)
 
+internal data class RecoveryPanel(val groups: List<Group>, val missing: Boolean) {
+    data class Group(val title: String, val items: List<GuestSettingOption>)
+
+    companion object {
+        const val IMPORT = "导入 Recovery 镜像"
+        const val LOADING = "正在读取 Recovery…"
+        const val GUIDE = "仅支持与当前应用使用相同运行程序的 VerseBox 镜像，不能直接使用手机的 Recovery。可在全局默认设置或单台虚拟机的运行设置中选择镜像。"
+        const val EMPTY = "尚未导入镜像，点右上角可选择兼容的 VerseBox .img 文件。"
+        const val MISSING = "所选镜像已丢失，请重新导入或选择其他镜像。"
+
+        fun create(images: List<RecoveryImages.Image>, effective: String, options: List<GuestSettingOption>): RecoveryPanel {
+            val follow = options.filter { it.token == GuestSettings.FOLLOW }
+            val groups = buildList {
+                if (follow.isNotEmpty()) add(Group("", follow))
+                for (builtin in listOf(true, false)) {
+                    val rows = images.filter { it.builtin == builtin }.map { image ->
+                        GuestSettingOption(image.token, RecoveryImages.title(image.token),
+                            if (builtin) "内置 · ARM64" else "%.1f MiB".format(image.size / 1048576.0))
+                    }
+                    add(Group(if (builtin) "内置 Recovery" else "已导入", rows))
+                }
+            }
+            return RecoveryPanel(groups, images.none { it.token == effective })
+        }
+    }
+}
+
 /** 分辨率设置页的全部动作。 */
 internal sealed interface GuestSettingAction {
+    data object RefreshRecovery : GuestSettingAction
+    data class ImportRecovery(val uri: Uri) : GuestSettingAction
     data class Select(val token: String) : GuestSettingAction
     data class EditCustom(val text: String) : GuestSettingAction
     data object SaveCustom : GuestSettingAction
@@ -106,27 +142,33 @@ internal class GuestSettingViewModel(
 
     private val preferences = AppPreferences.get(context)
     private val _state = MutableStateFlow(GuestSettingState())
+    private val images = MutableStateFlow<List<RecoveryImages.Image>?>(null)
+    private val library by lazy { RecoveryImages(File(context.filesDir, "recovery")) { context.assets.open(it) } }
     val state: StateFlow<GuestSettingState> = _state.asStateFlow()
 
     init {
         scope.launch {
-            combine(appState.devices, preferences.guestDefaults) { devices, defaults ->
+            combine(appState.devices, preferences.guestDefaults, images) { devices, defaults, rows ->
                 val device = devices.firstOrNull { it.id == vmId }
                 if (vmId != null && device == null) return@combine null
                 val token = if (device == null) setting.globalToken(defaults[setting.key])
                 else setting.selectedToken(GuestSettings.selection(device, setting))
-                GuestSettingDerivation(token, setting.options(host, defaults, device != null))
+                val options = setting.options(host, defaults, device != null)
+                GuestSettingDerivation(token, options) to rows?.let { RecoveryPanel.create(it, setting.resolve(token, defaults), options) }
             }
                 // 列表只在选中值或选项内容真的变了才重建；单行保存不再触发整页重排。
                 .distinctUntilChanged()
-                .collect { selection ->
-                    _state.update { it.copy(selected = selection?.token, options = selection?.options.orEmpty()) }
+                .collect { result ->
+                    _state.update { it.copy(selected = result?.first?.token, options = result?.first?.options.orEmpty(),
+                        recovery = result?.second) }
                 }
         }
     }
 
     fun dispatch(action: GuestSettingAction) {
         when (action) {
+            GuestSettingAction.RefreshRecovery -> loadImages(null)
+            is GuestSettingAction.ImportRecovery -> loadImages(action.uri)
             is GuestSettingAction.Select -> select(action.token)
             is GuestSettingAction.EditCustom -> _state.update {
                 it.copy(customText = action.text, canSaveCustom = setting.customToken(action.text) != null)
@@ -139,7 +181,43 @@ internal class GuestSettingViewModel(
         }
     }
 
+    private var loading: kotlinx.coroutines.Job? = null
+
+    private fun loadImages(uri: Uri?) {
+        if (setting !== GuestSettings.recovery || state.value.working) return
+        loading?.cancel()
+        if (uri != null) _state.update { it.copy(working = true) }
+        loading = scope.launch {
+            try {
+                images.value = withContext(Dispatchers.IO) {
+                    if (uri != null) {
+                        val started = System.currentTimeMillis()
+                        val result = runCatching {
+                            checkNotNull(context.contentResolver.openInputStream(uri)) { "无法打开镜像" }
+                                .use(library::importImage)
+                        }
+                        val detail = result.fold({ "已导入 " + RecoveryImages.title(it) },
+                            { "Recovery 导入失败，" + (it.message ?: "请检查镜像格式") })
+                        RecordCollector.recordMeta(context, "recovery", RecoveryImages.TITLE, "", null, 0,
+                            RecordKind.RECOVERY_IMPORT, if (result.isSuccess) RecordStatus.SUCCESS else RecordStatus.FAILED,
+                            detail, started, listOf(detail), result.exceptionOrNull())
+                        result.getOrThrow()
+                    }
+                    library.list()
+                }
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (failure: Exception) {
+                _state.update { it.copy(error = failure.message ?: "无法读取 Recovery 镜像，请检查文件") }
+            } finally {
+                if (uri != null) _state.update { it.copy(working = false) }
+            }
+        }
+    }
+
     private fun select(token: String) {
+        if (setting === GuestSettings.recovery && token != GuestSettings.FOLLOW &&
+            images.value?.none { it.token == token } != false) return
         val snapshot = _state.value
         if (snapshot.savingToken != null || snapshot.working || snapshot.restartPrompt || snapshot.selected == token) return
         _state.update { it.copy(savingToken = token, error = null) }

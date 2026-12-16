@@ -3,7 +3,7 @@ description: 把 JUnit XML 汇总到 Job Summary、上传报告并发布成可�
 
 inputs:
   artifact-name:
-    description: 上传到 Actions artifact 的名字，两个测试 job 必须不同
+    description: 各测试任务上传到 Actions 的产物名称必须不同
     required: true
 
 runs:

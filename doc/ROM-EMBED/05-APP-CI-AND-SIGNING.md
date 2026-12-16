@@ -1,22 +1,25 @@
 # app CI 与签名发布
 
-根 app CI 共三个 workflow，**push/PR 只有 app-build 一个入口**：它的 tests job 以可复用工作流调用 app-tests，后者提供 policy 与 android 两个 job；之后 rom-stage → debug → audit 依次依赖。app-tests 只保留 `workflow_call` 与手动入口，不再自己监听 push，否则同一条测试命令会在一次提交里并发跑两遍。一次 push 是 1 个 run、5 个 check，tag 再加 app-release 的 release job。
+根 app CI 共三个 workflow。分支 push 和 PR 通过 app-build 调用 app-tests 的 policy、android、recovery 三个作业，全部通过后依次执行 rom-stage、debug 和 audit。app-tests 只保留 `workflow_call` 与手动入口，避免重复监听。版本标签还会触发 app-release，发布前同样调用 app-tests。
 
 | Workflow | 阶段 | 失败门禁 |
 | --- | --- | --- |
-| `app-tests.yml` | 可复用入口：policy（`:log-audit`/`:vm-display`/`:vm-rom`）与 android（`:guest-runtime`/`:app` 加 Rust 契约）两个 job，共用 JUnit 汇总 | 测试非零或无报告即失败 |
+| `app-tests.yml` | policy 运行策略库与文件传输测试，android 运行 UI 目录检查、宿主运行时和客户端测试，recovery 执行 Skyward 原生和镜像测试 | 测试非零或无报告即失败 |
 | `app-build.yml` | push/PR：tests → rom-stage → debug → audit 四段依赖 | 任一 job 失败则后续不执行 |
 | `app-release.yml` | tag `vX.Y.Z`：自足构建 full/minimal、验签、发布 | Secret 缺失、构建/验签/hash 错误均阻断 |
 
-`app-tests.yml` 是客户端业务逻辑的必需 CI 入口，`app-build.yml` 的 tests job 复用它，不再新增平行 workflow；两个 job 的汇总与报告步骤收敛在 `.github/actions/test-report`，artifact 名分别是 `app-test-results-policy` 与 `app-test-results-android`。ROM 行为测试使用 Robolectric/JVM 夹具和应用/系统临时目录，执行 :vm-rom:test、:guest-runtime:testDebugUnitTest 与 :app:testDebugUnitTest。`:vm-rom:test` 同时覆盖详情字段分组、legacy 版本标记过滤和缺失元数据省略。覆盖 ROM ZIP 导入、真实解包清单校验、RuntimeFiles.installData 从 ROM payload 补齐缺失/损坏的实例文件、RomRepository.rows 实际列表扫描和三项元信息、单台虚拟机只归属一行、解包体缺文件后的 ROM_REPAIR，以及解包目录不完整后的 ROM_REEXTRACT。每个操作日志须在记录详情归档中可读，重解包记录须早于后续 LAUNCH 收尾。测试只写 Robolectric 应用沙箱和系统临时目录，不接触维护者的 ROM、设备数据或 guest-runtime-a9/a10/a15 仓库。JUnit 报告缺失、测试数为零或失败均阻断 workflow。
+`app-tests.yml` 是客户端业务逻辑的必需 CI 入口。三个作业共用 `.github/actions/test-report`，报告名为 `app-test-results-policy`、`app-test-results-android` 和 `app-test-results-recovery`。JUnit 报告缺失、测试数为零或失败均阻断 workflow。镜像测试与消费关系见 [Skyward 构建与镜像契约](../RECOVERY.md)。
+
+ROM 行为测试使用 Robolectric/JVM 夹具和临时目录，执行 `:vm-rom:test`、`:guest-runtime:testDebugUnitTest` 与 `:app:testDebugUnitTest`。覆盖详情字段分组、legacy 版本标记过滤、缺失元数据省略、ROM ZIP 导入、真实解包清单校验、RuntimeFiles.installData 从 ROM payload 补齐缺失或损坏的实例文件、RomRepository.rows 实际列表扫描和三项元信息、单台虚拟机只归属一行、解包体缺文件后的 ROM_REPAIR，以及解包目录不完整后的 ROM_REEXTRACT。每个操作日志须在记录详情归档中可读，重解包记录须早于后续 LAUNCH 收尾。夹具不接触维护者的 ROM、设备数据或 guest-runtime-a9/a10/a15 仓库。
 
 ## job 与外部依赖的边界
 
-ROM staging 要访问三个运行时仓库的 Release 资产，只有拿到令牌的 job 才能执行；单测 job 必须完全离线。
+ROM staging 访问三个运行时仓库的 Release 资产，只有拿到令牌的作业才能执行。业务夹具使用本地输入。Recovery 在构建阶段单独获取固定公开源码和锁定依赖。
 
 | job | 网络 | GITHUB_TOKEN | 说明 |
 | --- | --- | --- | --- |
-| app-build / policy、android | 不使用 | 不注入 | 单测离线通过，命令带 `-x :app:stageRomAssets -x :app:verifyRomAssets` |
+| app-build / policy、android | 不获取 ROM 或 Skyward | 不注入 | android 使用 `-x :app:stageRomAssets -x :app:verifyRomAssets -x :app:verifyRecoveryAssets` |
+| app-tests / recovery | 公开源码和工具链 | 不注入 | 上传 tested-recovery 供 Debug、Release 使用 |
 | app-build / rom-stage | GitHub API 与 Release 资产 | 必需，`contents: read` | 解析清单、逐文件校验 SHA-256、上传 staging |
 | app-build / debug | 不使用 | 不注入 | 复用 artifact，`-x :app:stageRomAssets` 仍执行 verifyRomAssets 复核 |
 | app-release | GitHub API 与 Release 资产 | 必需，`contents: write` | 构建 full 与 minimal 两个 APK 并发布 |
