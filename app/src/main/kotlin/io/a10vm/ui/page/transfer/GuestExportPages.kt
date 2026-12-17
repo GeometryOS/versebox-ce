@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-package me.kanadex.geometryos.transfer
+package io.a10vm.ui.page.transfer
+
+import me.kanadex.geometryos.transfer.*
 
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility

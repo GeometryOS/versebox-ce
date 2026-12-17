@@ -4,13 +4,8 @@ package me.kanadex.geometryos.rom
 
 import android.content.Context
 import android.net.Uri
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.ui.platform.LocalContext
 import io.a10vm.ui.verse.AppState
-import io.a10vm.ui.verse.LocalAppState
 import io.a10vm.ui.verse.RomFocus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -550,15 +545,5 @@ class RomListViewModel(
         val selected = row(rowId) ?: return
         if (!selected.isReady && (selected.placeholder || !selected.hasArchive)) return
         _state.update { it.copy(createRoute = io.a10vm.ui.navigation.Route.CreateVm(romRowId = selected.rowId)) }
-    }
-}
-
-@Composable
-fun rememberRomListViewModel(mode: RomListMode = RomListMode.Manage): RomListViewModel {
-    val context = LocalContext.current
-    val appState = LocalAppState.current
-    val scope = rememberCoroutineScope()
-    return remember(context, appState, scope, mode) {
-        RomListViewModel(context, appState, scope, mode)
     }
 }

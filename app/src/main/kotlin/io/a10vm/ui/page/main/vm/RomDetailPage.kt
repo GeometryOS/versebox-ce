@@ -46,7 +46,7 @@ import io.a10vm.ui.theme.verseBoxMaterial3BlurEffect
 import me.kanadex.geometryos.rom.RomDetailAction
 import me.kanadex.geometryos.rom.RomListMode
 import me.kanadex.geometryos.rom.RomTexts
-import me.kanadex.geometryos.rom.rememberRomDetailViewModel
+import io.a10vm.ui.navigation.rememberRomDetailViewModel
 import io.a10vm.ui.page.main.widget.setting.SegmentedColumn
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 

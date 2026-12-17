@@ -21,12 +21,15 @@ python3 vm-recovery/prepare.py --test
 | 项目 | 约定 |
 | --- | --- |
 | APK | `assets/recovery/skyward.img` 和 `skyward.sha256`，清单按行记录镜像、运行程序的 SHA-256 |
-| 容器 | Android boot v3，4096 字节页，内核长度为零，gzip 压缩 newc，输入和解压文件总量各限 64 MiB |
+| 内置容器 | Android boot v3，4096 字节页，内核长度为零，gzip 压缩 newc |
+| 导入解析 | boot v0–v4，原始或 gzip newc，输入和展开各限 256 MiB，最多 32768 条，选定资源合计不超过 64 MiB |
 | 程序 | `system/bin/recovery` 是 ARM64 JNI 共享库，提供 Skyward 的 open、step、close |
 | 资源 | `skyward/` 下的 MiSansVF、KirkMono、许可文件和 entry。入口限 home 或 files |
 | 导入 | 接受同一受信程序摘要的兼容包。应用升级导致程序摘要变化时，旧导入包需要重新构建。手机 TWRP、OrangeFox 等镜像不能直接执行 |
 
 ## CI
+
+`app-tests.yml` 的 recovery 作业运行所有 Rust 测试及 `:vm-recovery:test`。原生测试检查挂载与别名的一致性、跨实例隔离、日志导出、归档篡改、恢复前取消、保留媒体和面板超时后的真实画布。JVM 夹具检查页对齐、内核跳过、截断、非受信 ELF 拒绝、兼容导入和两种来源的派生恢复。新增 Rust 模块须进入 Gradle 输入和 CI 缓存键。测试中的拒绝用例不代表支持运行第三方镜像。
 
 ```mermaid
 flowchart LR

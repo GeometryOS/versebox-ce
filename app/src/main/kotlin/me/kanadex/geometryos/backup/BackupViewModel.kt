@@ -4,11 +4,7 @@ package me.kanadex.geometryos.backup
 
 import android.content.Context
 import android.net.Uri
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.staticCompositionLocalOf
 import io.a10vm.ui.verse.AppState
-import io.a10vm.ui.verse.LocalAppState
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -29,7 +25,6 @@ import java.time.ZoneId
  * ZIP, database and ROM work stays off the main thread. ROM installation returns through the
  * existing ROM list ViewModel before a VM restore is committed.
  */
-internal val LocalBackup = staticCompositionLocalOf<BackupViewModel> { error("Backup navigation host missing") }
 
 internal data class BackupState(
     val rows: List<BackupLibrary.Row> = emptyList(),
@@ -320,13 +315,5 @@ internal class BackupViewModel(
 
     private fun fail(message: String) { _state.update { it.copy(error = message) } }
 
-    companion object {
-        @Composable fun rememberViewModel(): BackupViewModel {
-            val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
-            val appState = LocalAppState.current
-            val scope = androidx.compose.runtime.rememberCoroutineScope()
-            return remember(context, appState, scope) { BackupViewModel(context, appState, scope) }
-        }
-    }
 }
 

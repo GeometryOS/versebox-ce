@@ -94,11 +94,31 @@ internal class RecoveryWindow(
             var painted = false
             var pending = false
             var loggedGeneration = 0L
+            var active = true
+            var panelOn = true
+            var attached = 0L
             while (!stopping) {
-                val event = input.poll(if (!interactive && painted) 500 else 16, TimeUnit.MILLISECONDS)
-                if (painted && !interactive && target == null) continue
-                val status = Skyward.step(handle, pixels, event?.action ?: -1, event?.x ?: 0f,
+                val event = input.poll(if (!active && painted) 500 else 16, TimeUnit.MILLISECONDS)
+                val next = target
+                val desired = interactive
+                val changed = active != desired || next != null && attached != next.generation
+                if (painted && !desired && !changed) continue
+                val action = when {
+                    changed && !desired -> -3
+                    changed -> -2
+                    else -> event?.action ?: -1
+                }
+                if (changed && desired && event != null && event.action >= 0) input.offerFirst(event)
+                active = desired
+                attached = next?.generation ?: 0
+                val result = Skyward.step(handle, pixels, action, event?.x ?: 0f,
                     event?.y ?: 0f, SystemClock.elapsedRealtime() - origin)
+                if (result < 0) error("Skyward 处理事件失败")
+                val status = result and 7
+                if (status <= 1 && (changed || panelOn != (result and 8 == 0))) {
+                    panelOn = result and 8 == 0
+                    onEvent("POWER", "interactive=$desired panel_on=$panelOn generation=$attached")
+                }
                 when (status) {
                     0 -> Unit
                     1 -> {
@@ -115,7 +135,8 @@ internal class RecoveryWindow(
                     }
                     else -> error("Skyward 处理事件失败")
                 }
-                val current = target ?: continue
+                val current = next ?: continue
+                if (current !== target || !active) continue
                 if (!current.surface.isValid) {
                     dropTarget(current)
                     continue

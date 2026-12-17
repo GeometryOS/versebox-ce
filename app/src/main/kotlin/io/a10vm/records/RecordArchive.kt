@@ -35,7 +35,13 @@ object RecordArchive {
 
     fun keyEntries(context: Context, record: VmRecord): List<Entry> {
         val archived = entries(context, record, key = true)
-        if (archived.isNotEmpty()) return archived
+        if (archived.isNotEmpty()) return archived.sortedBy {
+            when (it.path) {
+                "key/operation.log" -> 0
+                "buffers/startup-events.log" -> 1
+                else -> 2
+            }
+        }
         val live = RecordCollector.pendingOperationLog(context, record.id)
         return if (live.isFile) listOf(Entry("key/operation.log", live.length())) else emptyList()
     }

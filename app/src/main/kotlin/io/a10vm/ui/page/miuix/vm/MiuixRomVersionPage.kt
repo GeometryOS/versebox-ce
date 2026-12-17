@@ -23,11 +23,11 @@ import io.a10vm.ui.page.miuix.widgets.miuixSection
 import io.a10vm.ui.vm.VmActions
 import io.a10vm.ui.verse.LocalAppState
 import me.kanadex.geometryos.rom.RomListAction
-import me.kanadex.geometryos.rom.rememberRomListViewModel
+import io.a10vm.ui.navigation.rememberRomListViewModel
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import me.kanadex.geometryos.rom.RomTexts
 import me.kanadex.geometryos.rom.android.RomVersionAction
-import me.kanadex.geometryos.rom.android.rememberRomVersionViewModel
+import io.a10vm.ui.navigation.rememberRomVersionViewModel
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.SnackbarHost

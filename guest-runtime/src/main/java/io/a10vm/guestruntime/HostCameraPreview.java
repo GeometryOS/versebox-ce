@@ -16,6 +16,8 @@ final class HostCameraPreview implements AutoCloseable {
     private EGLContext context = EGL14.EGL_NO_CONTEXT;
     private EGLSurface surface = EGL14.EGL_NO_SURFACE;
     private int textureId;
+    // A queued onFrameAvailable message can be delivered after close.
+    private volatile boolean closed;
     final SurfaceTexture texture;
 
     HostCameraPreview(Handler handler) throws IOException {
@@ -40,12 +42,19 @@ final class HostCameraPreview implements AutoCloseable {
         textureId = names[0];
         texture = new SurfaceTexture(textureId);
         texture.setOnFrameAvailableListener(frame -> {
+            if (closed) return;
             EGL14.eglMakeCurrent(display, surface, surface, context);
-            frame.updateTexImage();
+            try {
+                frame.updateTexImage();
+            } catch (RuntimeException failure) {
+                android.util.Log.w("HostCameraPreview", "updateTexImage failed", failure);
+            }
         }, handler);
     }
 
     @Override public void close() {
+        if (closed) return;
+        closed = true;
         texture.setOnFrameAvailableListener(null);
         texture.release();
         EGL14.eglMakeCurrent(display, surface, surface, context);

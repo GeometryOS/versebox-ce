@@ -268,7 +268,7 @@ fun RecordDetailPage(id: Long, useBlur: Boolean) {
                             item {
                                 NavigationItemWidget(
                                     icon = AppIcons.Info,
-                                    title = entry.path.substringAfterLast('/'),
+                                    title = entry.path,
                                     description = state.evidence.entrySummary(entry.bytes, entry.originalBytes, entry.truncated),
                                     onClick = { navigator.push(Route.RecordLog(record.id, entry.path)) },
                                 )

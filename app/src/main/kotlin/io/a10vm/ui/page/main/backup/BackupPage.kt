@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 VerseBox contributors
-package me.kanadex.geometryos.backup.ui.main
+package io.a10vm.ui.page.main.backup
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -55,7 +55,7 @@ import io.a10vm.ui.theme.verseBoxMaterial3BlurEffect
 import java.util.UUID
 import me.kanadex.geometryos.backup.BackupAction
 import me.kanadex.geometryos.backup.BackupLibrary
-import me.kanadex.geometryos.backup.LocalBackup
+import io.a10vm.ui.navigation.LocalBackup
 
 /**
  * 备份列表、选择与详情（Material 3 分支）。

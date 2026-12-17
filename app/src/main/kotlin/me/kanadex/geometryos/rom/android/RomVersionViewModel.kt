@@ -3,12 +3,7 @@
 package me.kanadex.geometryos.rom.android
 
 import android.content.Context
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.platform.LocalContext
 import io.a10vm.ui.verse.AppState
-import io.a10vm.ui.verse.LocalAppState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -379,15 +374,5 @@ class RomVersionViewModel(
             }
             _state.update { it.copy(working = false, error = RomTexts.STOP_TIMEOUT) }
         }
-    }
-}
-
-@Composable
-fun rememberRomVersionViewModel(vmId: String): RomVersionViewModel {
-    val appState = LocalAppState.current
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    return remember(appState, context, scope, vmId) {
-        RomVersionViewModel(context, appState, vmId, scope)
     }
 }

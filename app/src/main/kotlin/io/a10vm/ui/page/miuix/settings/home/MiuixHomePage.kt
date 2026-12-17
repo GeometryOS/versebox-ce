@@ -74,7 +74,7 @@ fun MiuixHomePage(
     val navigator = LocalNavigator.current
     val uriHandler = LocalUriHandler.current
     val appState = LocalAppState.current
-    val backupState by me.kanadex.geometryos.backup.LocalBackup.current.state.collectAsStateWithLifecycle()
+    val backupState by io.a10vm.ui.navigation.LocalBackup.current.state.collectAsStateWithLifecycle()
     val devices by appState.devices.collectAsStateWithLifecycle()
     val runtimes by appState.runtimes.collectAsStateWithLifecycle()
     val limit by appState.childLimit.collectAsStateWithLifecycle()

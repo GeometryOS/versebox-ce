@@ -235,7 +235,7 @@ fun MiuixRecordDetailPage(id: Long, useBlur: Boolean) {
                 Card(modifier = Modifier.miuixCardInset()) {
                     state.keyEntries.forEach { entry ->
                         BasicComponent(
-                            title = entry.path.substringAfterLast('/'),
+                            title = entry.path,
                             summary = state.evidence.entrySummary(entry.bytes, entry.originalBytes, entry.truncated),
                             onClick = { navigator.push(Route.RecordLog(record.id, entry.path)) },
                         )

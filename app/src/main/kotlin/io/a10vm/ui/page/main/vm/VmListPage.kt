@@ -128,7 +128,7 @@ fun VmListPage(
     }
     val runtimes by appState.runtimes.collectAsStateWithLifecycle()
     val devicesLoaded by appState.devicesLoaded.collectAsStateWithLifecycle()
-    val backup = me.kanadex.geometryos.backup.LocalBackup.current
+    val backup = io.a10vm.ui.navigation.LocalBackup.current
 
     var renameTarget by remember { mutableStateOf<VmDevice?>(null) }
     var stopTarget by remember { mutableStateOf<VmDevice?>(null) }

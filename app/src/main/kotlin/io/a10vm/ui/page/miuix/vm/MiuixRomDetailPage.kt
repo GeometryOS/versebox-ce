@@ -23,7 +23,7 @@ import io.a10vm.ui.page.miuix.widgets.miuixSection
 import me.kanadex.geometryos.rom.RomDetailAction
 import me.kanadex.geometryos.rom.RomListMode
 import me.kanadex.geometryos.rom.RomTexts
-import me.kanadex.geometryos.rom.rememberRomDetailViewModel
+import io.a10vm.ui.navigation.rememberRomDetailViewModel
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
 import top.yukonga.miuix.kmp.basic.Icon

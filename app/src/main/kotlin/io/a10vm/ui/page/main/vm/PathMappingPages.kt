@@ -83,8 +83,8 @@ import me.kanadex.geometryos.mapping.HostFolderAccess
 import me.kanadex.geometryos.mapping.PathMappingEditorAction
 import me.kanadex.geometryos.mapping.PathMappingListAction
 import me.kanadex.geometryos.mapping.PathMappingRule
-import me.kanadex.geometryos.mapping.rememberPathMappingEditorViewModel
-import me.kanadex.geometryos.mapping.rememberPathMappingListViewModel
+import io.a10vm.ui.navigation.rememberPathMappingEditorViewModel
+import io.a10vm.ui.navigation.rememberPathMappingListViewModel
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 
 // 路径映射页面的 Material 3 分支：列表（增删、下拉刷新、加号随滚动收起）与新建/编辑页。

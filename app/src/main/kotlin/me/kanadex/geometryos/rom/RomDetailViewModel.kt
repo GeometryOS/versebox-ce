@@ -3,12 +3,7 @@
 package me.kanadex.geometryos.rom
 
 import android.content.Context
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.platform.LocalContext
 import io.a10vm.ui.verse.AppState
-import io.a10vm.ui.verse.LocalAppState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -125,17 +120,5 @@ class RomDetailViewModel(
             RomDetailAction.ConsumePicked -> operations.dispatch(RomListAction.ConsumePicked)
             RomDetailAction.DismissNotice -> operations.dispatch(RomListAction.DismissNotice)
         }
-    }
-}
-
-
-
-@Composable
-fun rememberRomDetailViewModel(rowId: String, mode: RomListMode, backupId: String? = null): RomDetailViewModel {
-    val context = LocalContext.current
-    val appState = LocalAppState.current
-    val scope = rememberCoroutineScope()
-    return remember(context, appState, scope, rowId, mode, backupId) {
-        RomDetailViewModel(context, appState, scope, rowId, mode, backupId)
     }
 }

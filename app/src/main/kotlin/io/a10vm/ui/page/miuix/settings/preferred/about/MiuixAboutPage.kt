@@ -94,7 +94,7 @@ import io.a10vm.ui.page.miuix.widgets.MiuixNavigationItemWidget
 import io.a10vm.ui.page.miuix.widgets.MiuixSwitchWidget
 import io.a10vm.ui.page.miuix.widgets.MiuixUpdateDialog
 import io.a10vm.ui.theme.VerseBoxTheme
-import me.kanadex.versebox.brand.VerseBoxLogo
+import io.a10vm.ui.brand.VerseBoxLogo
 import io.a10vm.ui.theme.verseBoxMiuixBlurEffect
 import io.a10vm.ui.theme.rememberMiuixBlurBackdrop
 import top.yukonga.miuix.kmp.basic.BasicComponent

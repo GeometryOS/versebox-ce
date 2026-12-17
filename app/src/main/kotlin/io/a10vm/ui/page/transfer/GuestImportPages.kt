@@ -1,5 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
-package me.kanadex.geometryos.transfer
+package io.a10vm.ui.page.transfer
+
+import me.kanadex.geometryos.transfer.*
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.a10vm.ui.verse.LocalAppState
+import io.a10vm.ui.vm.VmActions
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
@@ -61,6 +68,35 @@ import top.yukonga.miuix.kmp.basic.PopupPositionProvider
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.PressFeedbackType
 import top.yukonga.miuix.kmp.window.WindowListPopup
+
+@Composable
+internal fun GuestImportScreen(id: String, miuix: Boolean, blur: Boolean, done: () -> Unit, pickApps: () -> Unit) {
+    val context = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    val form = remember(id, context, scope) { GuestImportForm(GuestImportDrafts(context, id), scope) }
+    val runtimes by LocalAppState.current.runtimes.collectAsStateWithLifecycle()
+    val enabled = !form.busy && runtimes[id]?.let(VmActions::canImport) == true
+    val apk = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
+        form.documents(ImportDraft.Category.Package, it)
+    }
+    val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
+        form.documents(ImportDraft.Category.File, it)
+    }
+    val pick: (ImportDraft.Category) -> Unit = { category ->
+        when (category) {
+            ImportDraft.Category.Application -> pickApps()
+            ImportDraft.Category.Package -> apk.launch(arrayOf("application/vnd.android.package-archive"))
+            ImportDraft.Category.File -> files.launch(arrayOf("*/*"))
+        }
+    }
+    LaunchedEffect(form.submitted) { if (form.submitted) done() }
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+        form.reload()
+        onPauseOrDispose {}
+    }
+    if (miuix) MiuixGuestImportForm(blur, form, enabled, pick, done)
+    else MaterialGuestImportForm(blur, form, enabled, pick, done)
+}
 
 private const val ImportTitle = "导入到虚拟机"
 private const val PickerTitle = "选择应用"

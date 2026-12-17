@@ -27,7 +27,7 @@ val sdk = providers.environmentVariable("ANDROID_HOME").orElse(providers.environ
     })
 
 tasks.register<Exec>("prepareRecovery") {
-    inputs.files("prepare.py", "skyward/Cargo.lock", "skyward/Cargo.toml", "skyward/recovery.rs")
+    inputs.files("prepare.py", "skyward/Cargo.lock", "skyward/Cargo.toml", fileTree("skyward") { include("**/*.rs") })
     inputs.property("localSkyward", source.orElse(""))
     outputs.dir(layout.buildDirectory.dir("assets"))
     outputs.file("build/cargo/aarch64-linux-android/release/libversebox_recovery.so")

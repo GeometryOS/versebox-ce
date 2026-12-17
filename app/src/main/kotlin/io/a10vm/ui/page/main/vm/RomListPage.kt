@@ -64,7 +64,7 @@ import me.kanadex.geometryos.rom.RomItem
 import me.kanadex.geometryos.rom.RomListAction
 import me.kanadex.geometryos.rom.RomListMode
 import me.kanadex.geometryos.rom.RomTexts
-import me.kanadex.geometryos.rom.rememberRomListViewModel
+import io.a10vm.ui.navigation.rememberRomListViewModel
 
 /**
  * ROM 列表（Material 3 分支）：与 Miuix 分支共用 [rememberRomListViewModel] 的 State/Action，
@@ -80,10 +80,10 @@ import me.kanadex.geometryos.rom.rememberRomListViewModel
 fun RomListPage(useBlur: Boolean, mode: RomListMode = RomListMode.Manage, restoreImport: Boolean = false) {
     val navigator = LocalNavigator.current
     val viewModel = rememberRomListViewModel(mode)
-    val backupForSelection = me.kanadex.geometryos.backup.LocalBackup.current
+    val backupForSelection = io.a10vm.ui.navigation.LocalBackup.current
     val state by viewModel.state.collectAsStateWithLifecycle()
     if (restoreImport) {
-        val backup = me.kanadex.geometryos.backup.LocalBackup.current
+        val backup = io.a10vm.ui.navigation.LocalBackup.current
         val request by backup.state.collectAsStateWithLifecycle()
         LaunchedEffect(request.pendingRomUri) {
             val uri = request.pendingRomUri ?: return@LaunchedEffect

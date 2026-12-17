@@ -131,7 +131,7 @@ fun MiuixVmListPage(
     }
     val runtimes by appState.runtimes.collectAsStateWithLifecycle()
     val devicesLoaded by appState.devicesLoaded.collectAsStateWithLifecycle()
-    val backup = me.kanadex.geometryos.backup.LocalBackup.current
+    val backup = io.a10vm.ui.navigation.LocalBackup.current
     // 加号在主壳里，滚动连接必须挂在页面的列表上；把折算出的位移交回主壳。
     val fab = rememberScrollAwareFab(listState, outerPadding.calculateBottomPadding())
     LaunchedEffect(fab.offset.value) { onFabOffset(fab.offset.value) }

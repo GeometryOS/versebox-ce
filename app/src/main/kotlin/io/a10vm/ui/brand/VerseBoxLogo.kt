@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 VerseBox contributors
-package me.kanadex.versebox.brand
+package io.a10vm.ui.brand
 
 import android.animation.ValueAnimator
 import androidx.compose.runtime.withFrameNanos

@@ -64,7 +64,7 @@ import io.a10vm.ui.vm.CreateVmAction
 import me.kanadex.geometryos.shared.VmErrorTextPolicy
 import io.a10vm.ui.vm.VmActions
 import me.kanadex.geometryos.display.VmDisplayTexts
-import me.kanadex.geometryos.display.android.guestSettingSummary
+import io.a10vm.ui.navigation.guestSettingSummary
 import me.kanadex.geometryos.shared.vmsettings.GuestSettings
 import io.a10vm.ui.vm.rememberCreateVmViewModel
 import io.a10vm.ui.vm.startAndOpen
@@ -184,7 +184,7 @@ fun MiuixCreateVmPage(useBlur: Boolean, route: Route.CreateVm) {
  */
 @Composable
 fun MiuixVmManagePage(id: String, useBlur: Boolean) {
-    val backup = me.kanadex.geometryos.backup.LocalBackup.current
+    val backup = io.a10vm.ui.navigation.LocalBackup.current
     val navigator = LocalNavigator.current
     val context = LocalContext.current
     val appState = LocalAppState.current

@@ -50,12 +50,12 @@ import io.a10vm.ui.vm.VmActions
 import io.a10vm.ui.verse.LocalAppState
 import me.kanadex.geometryos.display.VmDisplayTexts
 import me.kanadex.geometryos.shared.vmsettings.GuestSettings
-import me.kanadex.geometryos.display.android.rememberGuestSettingsHost
+import io.a10vm.ui.navigation.rememberGuestSettingsHost
 import io.a10vm.ui.settings.rememberAppPreferences
 import io.a10vm.ui.page.main.widget.card.InfoTipCard
 import io.a10vm.ui.page.main.widget.setting.NavigationItemWidget
 import me.kanadex.geometryos.display.android.GuestSettingAction
-import me.kanadex.geometryos.display.android.rememberGuestSettingViewModel
+import io.a10vm.ui.navigation.rememberGuestSettingViewModel
 
 /**
  * 分辨率（Material 3 Expressive 分支）。
