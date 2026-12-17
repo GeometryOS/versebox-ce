@@ -57,7 +57,7 @@ fun StatusWidget(viewModel: AboutViewModel, useBlur: Boolean) {
                 .padding(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            me.kanadex.versebox.brand.VerseBoxLogo(nameColor = MaterialTheme.colorScheme.onSurface)
+            io.a10vm.ui.brand.VerseBoxLogo(nameColor = MaterialTheme.colorScheme.onSurface)
             Text(
                 modifier = Modifier.fillMaxWidth(),
                 text = levelText + " · " + AppConfig.VERSION_NAME + " (" + AppConfig.VERSION_CODE + ")",

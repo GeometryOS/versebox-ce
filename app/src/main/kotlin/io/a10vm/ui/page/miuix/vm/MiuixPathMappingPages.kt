@@ -48,8 +48,8 @@ import me.kanadex.geometryos.mapping.HostFolderAccess
 import me.kanadex.geometryos.mapping.PathMappingEditorAction
 import me.kanadex.geometryos.mapping.PathMappingListAction
 import me.kanadex.geometryos.mapping.PathMappingRule
-import me.kanadex.geometryos.mapping.rememberPathMappingEditorViewModel
-import me.kanadex.geometryos.mapping.rememberPathMappingListViewModel
+import io.a10vm.ui.navigation.rememberPathMappingEditorViewModel
+import io.a10vm.ui.navigation.rememberPathMappingListViewModel
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
 import top.yukonga.miuix.kmp.basic.Card

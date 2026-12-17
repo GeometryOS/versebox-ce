@@ -1251,23 +1251,16 @@ android.sourceSets.getByName("main").jniLibs.directories.add(romDistJniRoot.abso
 
 tasks.named("preBuild") { dependsOn(verifyRomAssets, verifyRecoveryAssets) }
 
-// 页面必须归到同一个源码树。既有版式文件逐个登记，不能按整个业务包放行。
+// 页面和组合入口采用同一个源码边界
 val verifyClientUi by tasks.registering {
     val sources = fileTree("src/main/kotlin") {
         include("**/*.kt")
-        exclude("io/a10vm/ui/**", "me/kanadex/versebox/brand/VerseBoxLogo.kt",
-            "me/kanadex/geometryos/backup/ui/main/BackupPage.kt",
-            "me/kanadex/geometryos/backup/ui/miuix/MiuixBackupPage.kt",
-            "me/kanadex/geometryos/transfer/GuestImportPages.kt",
-            "me/kanadex/geometryos/transfer/GuestExportPages.kt")
+        exclude("io/a10vm/ui/**")
     }
     inputs.files(sources)
     doLast {
-        val layout = Regex("""(?m)^import (?:androidx\.compose\.foundation\.(?:layout|lazy)|androidx\.compose\.material3\.|top\.yukonga\.miuix\.kmp\.basic\.)""")
-        val pages = sources.filter { source ->
-            val code = source.readText()
-            "@Composable" in code && layout.containsMatchIn(code)
-        }
+        val composition = Regex("""(?m)^\s*(?:@(?:androidx\.compose\.runtime\.)?Composable\b|import\s+androidx\.compose\.runtime\.Composable\b)""")
+        val pages = sources.filter { composition.containsMatchIn(it.readText()) }
         check(pages.isEmpty()) { "客户端页面应位于 io/a10vm/ui 目录下，发现 $pages" }
     }
 }

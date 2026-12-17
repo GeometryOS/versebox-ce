@@ -129,7 +129,7 @@ fn cubic(t: f32, p1: f32, p2: f32) -> f32 {
 }
 
 #[no_mangle]
-pub extern "system" fn Java_me_kanadex_versebox_brand_NativeVerseBoxLogo_frame(
+pub extern "system" fn Java_io_a10vm_ui_brand_NativeVerseBoxLogo_frame(
     _env: *mut core::ffi::c_void,
     _receiver: *mut core::ffi::c_void,
     elapsed_ms: i64,
@@ -139,7 +139,7 @@ pub extern "system" fn Java_me_kanadex_versebox_brand_NativeVerseBoxLogo_frame(
 }
 
 #[no_mangle]
-pub extern "system" fn Java_me_kanadex_versebox_brand_NativeVerseBoxLogo_offsets(
+pub extern "system" fn Java_io_a10vm_ui_brand_NativeVerseBoxLogo_offsets(
     _env: *mut core::ffi::c_void,
     _receiver: *mut core::ffi::c_void,
     elapsed_ms: i64,

@@ -28,8 +28,6 @@ import io.a10vm.ui.verse.LocalAppState
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.kanadex.geometryos.backup.BackupAction
-import me.kanadex.geometryos.backup.BackupViewModel
-import me.kanadex.geometryos.backup.LocalBackup
 import io.a10vm.ui.page.main.settings.preferred.about.AboutPage
 import io.a10vm.ui.page.main.settings.preferred.about.OpenSourceLicensePage
 import io.a10vm.ui.page.main.settings.preferred.theme.ThemeSettingsPage
@@ -75,7 +73,7 @@ fun VerseBoxNavContainer(uiState: ThemeState, mainContent: @Composable () -> Uni
     val appState = LocalAppState.current
     val context = LocalContext.current
 
-    val backup = BackupViewModel.rememberViewModel()
+    val backup = rememberBackupViewModel()
     val backupState by backup.state.collectAsStateWithLifecycle()
     LaunchedEffect(backupState.createdBackup) {
         if (backupState.createdBackup != null) {
@@ -228,7 +226,7 @@ fun VerseBoxNavContainer(uiState: ThemeState, mainContent: @Composable () -> Uni
             }
             entry<Route.VmImport>(swipeDismiss = NavSwipeDirection.None) { key ->
                 VerseBoxNavEntry(interceptPredictiveBack, onBack) {
-                    me.kanadex.geometryos.transfer.GuestImportScreen(
+                    io.a10vm.ui.page.transfer.GuestImportScreen(
                         key.id, uiState.useMiuix, useBlur, { navigator.pop() },
                         { navigator.push(Route.VmAppPicker(key.id)) },
                     )
@@ -236,12 +234,12 @@ fun VerseBoxNavContainer(uiState: ThemeState, mainContent: @Composable () -> Uni
             }
             entry<Route.VmAppPicker>(swipeDismiss = swipeBackDirection) { key ->
                 VerseBoxNavEntry(interceptPredictiveBack, onBack) {
-                    me.kanadex.geometryos.transfer.GuestAppPickerScreen(key.id, uiState.useMiuix, useBlur, key.export) { navigator.pop() }
+                    io.a10vm.ui.page.transfer.GuestAppPickerScreen(key.id, uiState.useMiuix, useBlur, key.export) { navigator.pop() }
                 }
             }
             entry<Route.VmExport>(swipeDismiss = NavSwipeDirection.None) { key ->
                 VerseBoxNavEntry(interceptPredictiveBack, onBack) {
-                    me.kanadex.geometryos.transfer.GuestExportScreen(key.id, uiState.useMiuix, useBlur)
+                    io.a10vm.ui.page.transfer.GuestExportScreen(key.id, uiState.useMiuix, useBlur)
                 }
             }
             // 旧入口与新的通用选择器走同一页：导出的槽位、允许文件与文件夹、可多选。
@@ -352,8 +350,8 @@ fun VerseBoxNavContainer(uiState: ThemeState, mainContent: @Composable () -> Uni
             // ROM 列表：管理（主页进来）与选择（新建页进来）是同一个页面的两种用途，保留侧滑返回。
             entry<Route.BackupList>(swipeDismiss = swipeBackDirection) { key ->
                 VerseBoxNavEntry(interceptPredictiveBack, onBack) {
-                    if (uiState.useMiuix) me.kanadex.geometryos.backup.ui.miuix.MiuixBackupPage(useBlur, key.pick, key.detailId)
-                    else me.kanadex.geometryos.backup.ui.main.BackupPage(useBlur, key.pick, key.detailId)
+                    if (uiState.useMiuix) io.a10vm.ui.page.miuix.backup.MiuixBackupPage(useBlur, key.pick, key.detailId)
+                    else io.a10vm.ui.page.main.backup.BackupPage(useBlur, key.pick, key.detailId)
                 }
             }
             entry<Route.RomList>(swipeDismiss = swipeBackDirection) { key ->

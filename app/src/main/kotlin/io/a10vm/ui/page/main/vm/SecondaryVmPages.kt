@@ -80,7 +80,7 @@ import io.a10vm.ui.theme.verseBoxMaterial3BlurEffect
 import io.a10vm.ui.vm.CreateVmAction
 import io.a10vm.ui.vm.rememberCreateVmViewModel
 import me.kanadex.geometryos.display.VmDisplayTexts
-import me.kanadex.geometryos.display.android.guestSettingSummary
+import io.a10vm.ui.navigation.guestSettingSummary
 import me.kanadex.geometryos.shared.vmsettings.GuestSettings
 import me.kanadex.geometryos.rom.RomKeys
 import me.kanadex.geometryos.rom.RomTexts
@@ -224,7 +224,7 @@ fun CreateVmPage(useBlur: Boolean, route: Route.CreateVm) {
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun VmManagePage(id: String, useBlur: Boolean) {
-    val backup = me.kanadex.geometryos.backup.LocalBackup.current
+    val backup = io.a10vm.ui.navigation.LocalBackup.current
     val navigator = LocalNavigator.current
     val context = LocalContext.current
     val appState = LocalAppState.current

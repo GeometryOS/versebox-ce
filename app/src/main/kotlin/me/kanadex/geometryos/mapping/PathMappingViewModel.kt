@@ -3,11 +3,8 @@
 package me.kanadex.geometryos.mapping
 
 import android.content.Context
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import io.a10vm.runtime.VmRegistry
 import io.a10vm.ui.verse.AppState
-import io.a10vm.ui.verse.LocalAppState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -264,24 +261,5 @@ internal class PathMappingEditorViewModel(
             withContext(Dispatchers.IO) { runCatching { store.clear() } }
             _state.update { it.copy(working = false, saved = true) }
         }
-    }
-}
-
-@Composable
-internal fun rememberPathMappingListViewModel(vmId: String): PathMappingListViewModel {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val appState = LocalAppState.current
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
-    return remember(appState, context, scope, vmId) {
-        PathMappingListViewModel(context, appState, vmId, scope)
-    }
-}
-
-@Composable
-internal fun rememberPathMappingEditorViewModel(vmId: String, ruleId: String?): PathMappingEditorViewModel {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
-    return remember(context, scope, vmId, ruleId) {
-        PathMappingEditorViewModel(context, vmId, ruleId, scope)
     }
 }

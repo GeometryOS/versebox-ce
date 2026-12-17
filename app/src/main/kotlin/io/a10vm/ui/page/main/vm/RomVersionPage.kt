@@ -48,9 +48,9 @@ import me.kanadex.geometryos.rom.RomConfirmKind
 import me.kanadex.geometryos.rom.RomListAction
 import me.kanadex.geometryos.rom.RomListMode
 import me.kanadex.geometryos.rom.RomTexts
-import me.kanadex.geometryos.rom.rememberRomListViewModel
+import io.a10vm.ui.navigation.rememberRomListViewModel
 import me.kanadex.geometryos.rom.android.RomVersionAction
-import me.kanadex.geometryos.rom.android.rememberRomVersionViewModel
+import io.a10vm.ui.navigation.rememberRomVersionViewModel
 
 /**
  * ROM 版本管理（Material 3 Expressive 分支）。版本行直接复用 ROM 管理卡片与 RomItem 状态；

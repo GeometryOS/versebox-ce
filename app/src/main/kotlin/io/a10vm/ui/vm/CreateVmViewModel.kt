@@ -20,7 +20,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.kanadex.geometryos.backup.BackupAction
 import me.kanadex.geometryos.backup.BackupViewModel
-import me.kanadex.geometryos.backup.LocalBackup
+import io.a10vm.ui.navigation.LocalBackup
 import me.kanadex.geometryos.rom.RomRow
 import me.kanadex.geometryos.rom.RomTexts
 

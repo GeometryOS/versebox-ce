@@ -30,13 +30,13 @@ import io.a10vm.ui.vm.VmActions
 import io.a10vm.ui.verse.LocalAppState
 import me.kanadex.geometryos.display.VmDisplayTexts
 import me.kanadex.geometryos.shared.vmsettings.GuestSettings
-import me.kanadex.geometryos.display.android.rememberGuestSettingsHost
+import io.a10vm.ui.navigation.rememberGuestSettingsHost
 import io.a10vm.ui.settings.rememberAppPreferences
 import androidx.compose.ui.Modifier
 import io.a10vm.ui.page.miuix.widgets.MiuixTipCard
 import io.a10vm.ui.page.miuix.widgets.miuixCardInset
 import me.kanadex.geometryos.display.android.GuestSettingAction
-import me.kanadex.geometryos.display.android.rememberGuestSettingViewModel
+import io.a10vm.ui.navigation.rememberGuestSettingViewModel
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.TextField

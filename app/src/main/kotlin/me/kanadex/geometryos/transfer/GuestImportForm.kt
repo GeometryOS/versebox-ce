@@ -4,13 +4,7 @@ package me.kanadex.geometryos.transfer
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.*
-import androidx.compose.ui.platform.LocalContext
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import io.a10vm.ui.verse.LocalAppState
-import io.a10vm.ui.vm.VmActions
 import java.text.Collator
 import kotlinx.coroutines.*
 
@@ -126,33 +120,4 @@ internal fun ImportDraft.selectionSummary(category: ImportDraft.Category): Strin
         ImportDraft.Category.File -> "文件"
     }
     return "已选择 " + selected.first().label + " 等" + selected.size + "个" + unit
-}
-
-@Composable
-internal fun GuestImportScreen(id: String, miuix: Boolean, blur: Boolean, done: () -> Unit, pickApps: () -> Unit) {
-    val context = LocalContext.current.applicationContext
-    val scope = rememberCoroutineScope()
-    val form = remember(id, context, scope) { GuestImportForm(GuestImportDrafts(context, id), scope) }
-    val runtimes by LocalAppState.current.runtimes.collectAsStateWithLifecycle()
-    val enabled = !form.busy && runtimes[id]?.let(VmActions::canImport) == true
-    val apk = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
-        form.documents(ImportDraft.Category.Package, it)
-    }
-    val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
-        form.documents(ImportDraft.Category.File, it)
-    }
-    val pick: (ImportDraft.Category) -> Unit = { category ->
-        when (category) {
-            ImportDraft.Category.Application -> pickApps()
-            ImportDraft.Category.Package -> apk.launch(arrayOf("application/vnd.android.package-archive"))
-            ImportDraft.Category.File -> files.launch(arrayOf("*/*"))
-        }
-    }
-    LaunchedEffect(form.submitted) { if (form.submitted) done() }
-    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
-        form.reload()
-        onPauseOrDispose {}
-    }
-    if (miuix) MiuixGuestImportForm(blur, form, enabled, pick, done)
-    else MaterialGuestImportForm(blur, form, enabled, pick, done)
 }

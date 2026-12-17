@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 VerseBox contributors
-package me.kanadex.geometryos.backup.ui.miuix
+package io.a10vm.ui.page.miuix.backup
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -35,7 +35,7 @@ import io.a10vm.ui.page.miuix.widgets.miuixSection
 import java.util.UUID
 import me.kanadex.geometryos.backup.BackupAction
 import me.kanadex.geometryos.backup.BackupLibrary
-import me.kanadex.geometryos.backup.LocalBackup
+import io.a10vm.ui.navigation.LocalBackup
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card

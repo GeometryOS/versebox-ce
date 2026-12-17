@@ -45,7 +45,7 @@ import me.kanadex.geometryos.rom.RomItem
 import me.kanadex.geometryos.rom.RomListAction
 import me.kanadex.geometryos.rom.RomListMode
 import me.kanadex.geometryos.rom.RomTexts
-import me.kanadex.geometryos.rom.rememberRomListViewModel
+import io.a10vm.ui.navigation.rememberRomListViewModel
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
@@ -76,10 +76,10 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 fun MiuixRomListPage(useBlur: Boolean, mode: RomListMode = RomListMode.Manage, restoreImport: Boolean = false) {
     val navigator = LocalNavigator.current
     val viewModel = rememberRomListViewModel(mode)
-    val backupForSelection = me.kanadex.geometryos.backup.LocalBackup.current
+    val backupForSelection = io.a10vm.ui.navigation.LocalBackup.current
     val state by viewModel.state.collectAsStateWithLifecycle()
     if (restoreImport) {
-        val backup = me.kanadex.geometryos.backup.LocalBackup.current
+        val backup = io.a10vm.ui.navigation.LocalBackup.current
         val request by backup.state.collectAsStateWithLifecycle()
         LaunchedEffect(request.pendingRomUri) {
             val uri = request.pendingRomUri ?: return@LaunchedEffect

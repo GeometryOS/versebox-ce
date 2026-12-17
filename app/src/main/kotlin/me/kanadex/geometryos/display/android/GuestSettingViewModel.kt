@@ -9,12 +9,6 @@ import io.a10vm.records.RecordKind
 import io.a10vm.records.RecordStatus
 import java.io.File
 import me.kanadex.geometryos.recovery.RecoveryImages
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.runtime.remember
-import androidx.compose.ui.platform.LocalConfiguration
-import io.a10vm.ui.settings.rememberAppPreferences
 import io.a10vm.ui.settings.AppPreferences
 import me.kanadex.geometryos.shared.vmsettings.GuestSetting
 import me.kanadex.geometryos.shared.vmsettings.GuestSettingOption
@@ -24,7 +18,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import io.a10vm.runtime.VmDevice
 
 import io.a10vm.ui.verse.AppState
-import io.a10vm.ui.verse.LocalAppState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -38,19 +31,6 @@ import me.kanadex.geometryos.display.DisplayChangePolicy
 import me.kanadex.geometryos.display.HostDisplay
 import me.kanadex.geometryos.display.VmDisplayTexts
 
-@Composable
-internal fun rememberGuestSettingsHost(): HostDisplay {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val configuration = LocalConfiguration.current
-    return remember(context, configuration) { DisplaySettings.hostDisplay(context) }
-}
-
-@Composable
-internal fun guestSettingSummary(device: VmDevice?, setting: GuestSetting): String {
-    val defaults by rememberAppPreferences().guestDefaults.collectAsStateWithLifecycle()
-    val host = rememberGuestSettingsHost()
-    return device?.let { setting.summary(setting.resolve(GuestSettings.selection(it, setting), defaults), host) }.orEmpty()
-}
 
 /**
  * 分辨率设置页的视图状态。**没有 Compose 类型**（`docs/ui-rework/02` §1）。
@@ -260,16 +240,5 @@ internal class GuestSettingViewModel(
             // 超时：撤掉加载框、留在本页并提示。不启动、不跳转。
             _state.update { it.copy(working = false, error = VmDisplayTexts.STOP_TIMEOUT) }
         }
-    }
-}
-
-@Composable
-internal fun rememberGuestSettingViewModel(vmId: String?, setting: GuestSetting): GuestSettingViewModel {
-    val appState = LocalAppState.current
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
-    val host = rememberGuestSettingsHost()
-    return remember(appState, context, scope, vmId, setting, host) {
-        GuestSettingViewModel(context, appState, vmId, setting, host, scope)
     }
 }
