@@ -10,6 +10,9 @@ path = "recovery.rs"
 
 [dependencies]
 anyhow = "1"
+libc = "0.2"
+sha2 = "0.10.9"
+zip = { version = "8.6.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 skyward-ui = { path = "../build/upstream/crates/skyward-ui" }
 skyward-info = { path = "../build/upstream/crates/skyward-info" }
 skyward-files = { path = "../build/upstream/crates/skyward-files" }

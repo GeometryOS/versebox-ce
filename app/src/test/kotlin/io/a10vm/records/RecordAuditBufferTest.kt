@@ -118,6 +118,7 @@ class RecordAuditBufferTest {
         assertTrue(manifest.complete)
         assertTrue(paths.contains("vm/startup-events.log"))
         assertTrue(paths.contains("key/operation.log"))
+        assertEquals("key/operation.log", RecordArchive.keyEntries(context, record).first().path)
         assertFalse(paths.any { it.contains("framework-") || it.endsWith("a9exec.log") })
         val key = RecordArchive.readText(context, record, "key/operation.log")
         assertTrue(key.contains("startup/VERIFY"))

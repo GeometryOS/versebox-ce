@@ -11,51 +11,18 @@ use skyward_ui::{App, Canvas, Fonts, Lang, app::*, fmt, settings::Settings};
 use skyward_vab::SnapshotState;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const UNSUPPORTED: &str = "此操作需要虚拟机未提供的设备或分区";
-const PARTITIONS: [&str; 7] = ["data", "cache", "system", "system_ext", "product", "vendor", "odm"];
-
-struct Volumes(PathBuf);
+mod volumes;
+mod backup;
+use volumes::{Volumes, Console};
+const UNSUPPORTED: &str = "当前实例没有此硬件或块设备接口";
 
 impl Volumes {
-    fn resolve(&self, guest: &str, write: bool) -> Result<PathBuf> {
-        let mut parts = Path::new(guest).components();
-        ensure!(parts.next() == Some(Component::RootDir), "需要客体绝对路径");
-        let mut path = self.0.clone();
-        for (i, part) in parts.enumerate() {
-            let Component::Normal(name) = part else { bail!("不能离开当前分区") };
-            if i == 0 {
-                ensure!(PARTITIONS.iter().any(|p| name == *p), "未提供此分区");
-                ensure!(!write || name == "data" || name == "cache", "系统分区只读");
-            }
-            path.push(name);
-            let meta = fs::symlink_metadata(&path)?;
-            ensure!(meta.is_dir() || meta.is_file() && meta.nlink() == 1, "不跟随链接或设备节点");
-        }
-        ensure!(!write || path != self.0, "不能修改根目录");
-        Ok(path)
-    }
-
-    fn writable_entry(&self, guest: &str) -> Result<PathBuf> {
-        let path = self.resolve(guest, true)?;
-        ensure!(path.parent() != Some(&self.0), "不能修改分区根目录");
-        Ok(path)
-    }
-
     fn screenshot(&self, screen: &Canvas, zone: usize) -> Result<Shot> {
-        let mut at = self.resolve("/data/media/0", true)?;
-        for name in ["DCIM", "Screenshots"] {
-            at.push(name);
-            match fs::create_dir(&at) {
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                    ensure!(fs::symlink_metadata(&at)?.is_dir(), "相册路径异常");
-                }
-                result => result?,
-            }
-        }
+        let at = self.directory("/data/media/0/DCIM/Screenshots")?;
         let ms = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
         let path = at.join(fmt::screenshot_name(ms as i64, zone));
         let file = fs::File::create_new(&path)?;
@@ -72,10 +39,10 @@ impl Volumes {
         for entry in fs::read_dir(&path)? {
             let entry = entry?;
             let Ok(name) = entry.file_name().into_string() else { continue };
-            if path == self.0 && !PARTITIONS.contains(&name.as_str()) { continue }
-            let meta = fs::symlink_metadata(entry.path())?;
+            let Ok(child) = self.resolve(&format!("{guest}/{name}"), false) else { continue };
+            let meta = fs::symlink_metadata(&child)?;
             let kind = if meta.is_dir() {
-                FileKind::Folder { items: fs::read_dir(entry.path()).ok().map(Iterator::count) }
+                FileKind::Folder { items: fs::read_dir(child).ok().map(Iterator::count) }
             } else if meta.is_file() && meta.nlink() == 1 {
                 FileKind::File
             } else {
@@ -145,6 +112,8 @@ struct Recovery {
     screen: Canvas,
     info: DeviceInfo,
     volumes: Volumes,
+    console: Console,
+    backup: Option<backup::Job>,
     settings: PathBuf,
     saved: Settings,
     clock: String,
@@ -160,14 +129,14 @@ impl Recovery {
         ensure!(w > 0 && h > 0 && dpi > 0 && u64::from(w)*u64::from(h) <= 12_000_000, "分辨率超出范围");
         let assets = Path::new(resources);
         let fonts = Fonts::load(assets.join("MiSansVF.ttf"), 0, assets.join("KirkMono-Regular.ttf"))?;
-        let volumes = Volumes(PathBuf::from(root));
-        ensure!(volumes.0.canonicalize()? == volumes.0 && volumes.0.is_dir(), "实例目录异常");
-        let settings = volumes.0.parent().unwrap().join("skyward-settings.json");
+        let volumes = Volumes::open(Path::new(root))?;
+        let settings = volumes.session().join("skyward-settings.json");
         let kept = fs::read_to_string(&settings).ok().and_then(|s| Settings::read(&s).ok());
         let start = match entry { "home" => Screen::Home, "files" => Screen::Files, _ => bail!("未知入口") };
         let scale = (dpi as f32 / 160.0).min(w as f32 / 320.0).min(h as f32 / 480.0);
         let mut app = App::new(start, w, h, scale);
         app.take_settings(kept.as_ref(), Some(Lang::for_locale("zh-CN")?));
+        app.state.backup = backup::DATA;
         match volumes.resolve("/data", false) {
             Ok(_) => app.data_waiting(None),
             Err(e) => app.data_failed(e.to_string()),
@@ -182,7 +151,7 @@ impl Recovery {
         };
         let effects = app.arrive();
         let mut vm = Box::new(Self { saved: app.settings(), settings, app, fonts, info, volumes,
-            screen: Canvas::new(w,h), clock: String::new(), exit: 0 });
+            console: Console::default(), backup: None, screen: Canvas::new(w,h), clock: String::new(), exit: 0 });
         vm.handle(effects, 0);
         Ok(vm)
     }
@@ -206,6 +175,10 @@ impl Recovery {
 
     fn handle(&mut self, effects: Vec<Effect>, now: u64) {
         for fx in effects {
+            if self.backup.is_some() && !matches!(fx, Effect::StopBackup | Effect::Haptic | Effect::Ticks) {
+                self.app.report("数据卷正在备份或恢复", now);
+                continue
+            }
             match fx {
                 Effect::Haptic | Effect::Ticks | Effect::Cancel | Effect::Dismiss => (),
                 Effect::ReadDir(name) => self.refresh_folder(name),
@@ -215,17 +188,34 @@ impl Recovery {
                     } else { Err(UNSUPPORTED.into()) };
                     self.app.set_place(place, name, rows, timestamp());
                 }
-                Effect::ReadMounts => {
-                    let rows = PARTITIONS.iter().filter_map(|&p| {
-                        let point = format!("/{p}");
-                        self.volumes.resolve(&point, false).ok().map(|_| MountRow {
-                            base: p.into(), point, mounted: true, holders: vec!["VerseBox".into()],
-                        })
-                    }).collect();
-                    self.app.set_mounts(Ok(rows));
+                Effect::ReadMounts => self.app.set_mounts(Ok(self.volumes.mounts())),
+                Effect::Mount(_) | Effect::Unmount(_) => {
+                    let mounting = matches!(fx, Effect::Mount(_));
+                    let base = match fx { Effect::Mount(p) | Effect::Unmount(p) => p, _ => unreachable!() };
+                    if let Err(e) = self.volumes.set_mounted(&base, mounting) {
+                        self.app.mount_failed(MountFailure { mounting, base, detail: e.to_string() });
+                    } else {
+                        self.app.set_mounts(Ok(self.volumes.mounts()));
+                    }
+                }
+                Effect::ReadFilesystems => self.app.set_filesystems(Ok(self.volumes.filesystems(self.info.storage.total))),
+                Effect::OpenData => match self.volumes.resolve("/data", false) {
+                    Ok(_) => self.app.data_waiting(None),
+                    Err(e) => self.app.data_failed(e.to_string()),
+                },
+                Effect::StartShell(path) => {
+                    let (rows, cols) = self.app.term_size(&self.fonts);
+                    self.app.term_started(rows, cols);
+                    self.console.start(&path, &self.volumes, &mut self.app);
+                }
+                Effect::ShellTo(path) => self.console.change(&path, &self.volumes, &mut self.app),
+                Effect::TermInput(bytes) => self.console.input(&bytes, &mut self.volumes, &mut self.app),
+                Effect::ExportLogs { recovery, kernel, storage } => {
+                    let status = self.volumes.export_logs(recovery, kernel, storage)
+                        .unwrap_or_else(|e| format!("导出失败，{e}"));
+                    self.app.report(&status, now);
                 }
                 Effect::ReadSlots => self.app.set_boot_slots(Err("虚拟机使用单系统目录".into())),
-                Effect::ReadFilesystems => self.app.set_filesystems(Err(UNSUPPORTED.into())),
                 Effect::ReadSystems => self.app.set_systems(Err(UNSUPPORTED.into())),
                 Effect::OpenText(path) => {
                     let result = self.volumes.resolve(&path, false)
@@ -282,12 +272,40 @@ impl Recovery {
                     let result = self.volumes.screenshot(&self.screen, self.app.state.time_zone);
                     self.app.screenshot_saved(result.map_err(|e| e.to_string()), now);
                 }
-                Effect::FindBackups { .. } => {
-                    self.app.set_backups(Vec::new());
-                    self.app.report(UNSUPPORTED, now);
+                Effect::Backup { parts, place, compress, verify } => {
+                    let name = fmt::stamp(timestamp(), self.app.state.time_zone);
+                    self.start_backup(place, parts, name, false, compress, verify, now);
+                }
+                Effect::Restore { place, name, parts } =>
+                    self.start_backup(place, parts, name, true, false, true, now),
+                Effect::StopBackup => if let Some(job) = &self.backup { job.cancel(); },
+                Effect::FindBackups { storage, .. } => match storage.then(|| backup::list(&self.volumes)) {
+                    Some(Ok(entries)) => self.app.set_backups(entries),
+                    result => {
+                        self.app.set_backups(Vec::new());
+                        if let Some(Err(e)) = result { self.app.report(&e.to_string(), now); }
+                    }
+                },
+                Effect::DeleteBackup { place: Place::Storage, name } => {
+                    let result = backup::delete(&self.volumes, &name).map_err(|e| e.to_string());
+                    let effects = self.app.backup_deleted(result, now);
+                    self.handle(effects, now);
                 }
                 _ => self.app.report(UNSUPPORTED, now),
             }
+        }
+    }
+
+    fn start_backup(&mut self, place: Place, parts: [bool; 4], name: String, restore: bool,
+                    compress: bool, verify: bool, now: u64) {
+        if place != Place::Storage || parts != backup::DATA {
+            self.app.report("请选择内部存储和 data 分区，内部媒体会保留", now);
+            return
+        }
+        self.app.backup_started(restore, place, verify);
+        match backup::Job::start(&self.volumes, name, restore, compress, verify) {
+            Ok(job) => self.backup = Some(job),
+            Err(e) => self.app.backup_ended(BackupEnd::Failed(e.to_string()), now),
         }
     }
 
@@ -324,8 +342,25 @@ impl Recovery {
     }
 
     fn step(&mut self, action: i32, x: f32, y: f32, now: u64) -> i32 {
+        if self.backup.as_mut().is_some_and(|job| job.poll(&mut self.app, now)) {
+            self.backup = None;
+        }
+        // 后台暂停过的计时器可能在本次 tick 才熄屏，先结算超时再决定是否发电源键
+        let mut wake_touch = false;
+        if matches!(action, -3 | -2 | 0) {
+            let effects = self.app.tick(now);
+            self.handle(effects, now);
+            let awake = action != -3;
+            if self.app.display_on() != awake {
+                wake_touch = action == 0;
+                let mut effects = self.app.key(Key::Power, now);
+                effects.extend(self.app.key_up(Key::Power, now));
+                self.handle(effects, now);
+            }
+            if action < 0 { self.app.redraw(); }
+        }
         let event = match action {
-            0 => Some(Touch::Down(x,y)), 1 => Some(Touch::Up), 2 => Some(Touch::Move(x,y)), _ => None,
+            0 if !wake_touch => Some(Touch::Down(x,y)), 1 => Some(Touch::Up), 2 => Some(Touch::Move(x,y)), _ => None,
         };
         if let Some(t) = event {
             let effects = self.app.touch(t, &self.fonts, now);
@@ -394,7 +429,7 @@ mod android {
             if result == 1 {
                 unsafe { buffer(env, buf) }.copy_from_slice(&vm.screen.data);
             }
-            result
+            if matches!(result, 0 | 1) && !vm.app.display_on() { result | 8 } else { result }
         })).unwrap_or(-1)
     }
 
@@ -434,11 +469,29 @@ mod tests {
         vm.step(1,x,y,170);
         vm.step(-1,x,y,600);
         assert_eq!(vm.app.screen(), Screen::Wipe);
+        vm.app.state.screen_off = 0;
+        vm.step(-1, x, y, 16_000);
+        assert!(!vm.app.display_on());
+        vm.step(-1, x, y, 18_000);
+        let dark = vm.screen.data.clone();
+        vm.step(-2, x, y, 888_620);
+        vm.step(-1, x, y, 889_620);
+        assert!(vm.app.display_on() && vm.screen.data != dark);
+        vm.step(-2, x, y, 890_000);
+        assert!(vm.app.display_on());
+        vm.step(-3, x, y, 891_000);
+        assert!(!vm.app.display_on());
+        vm.step(-2, x, y, 921_250);
+        assert!(vm.app.display_on());
+        vm.step(0, x, y, 950_000);
+        vm.step(1, x, y, 950_030);
+        assert!(vm.app.display_on());
+        assert_eq!(vm.app.screen(), Screen::Wipe);
         assert!(vm.volumes.resolve("/data/link/other", false).is_err());
         assert!(vm.volumes.resolve("/data/../other", true).is_err());
         assert!(vm.volumes.resolve("/system", true).is_err());
         assert!(vm.volumes.writable_entry("/data").is_err());
-        vm.handle(vec![Effect::Screenshot { storage: true }], 660);
+        vm.handle(vec![Effect::Screenshot { storage: true }], 950_660);
         let shots = entries(&guest.join("data/media/0/DCIM/Screenshots"))?;
         assert_eq!(&fs::read(&shots[0])?[..8], b"\x89PNG\r\n\x1a\n");
         fs::create_dir_all(guest.join("data/a/a"))?;
@@ -449,7 +502,7 @@ mod tests {
         fs::write(guest.join("data/media/0/note"), "Skyward")?;
         vm.paste(FileOp::Copy, "/data/media/0/note", "/data", None)?;
         assert_eq!(fs::read_to_string(guest.join("data/note"))?, "Skyward");
-        vm.handle(vec![Effect::Wipe(vec![Wipe::Art])], 700);
+        vm.handle(vec![Effect::Wipe(vec![Wipe::Art])], 950_700);
         assert!(!guest.join("data/dalvik-cache/a").exists());
         assert!(guest.join("data/media/0").exists());
         let mut imported = Recovery::start(&config.replace("\0home", "\0files"))?;

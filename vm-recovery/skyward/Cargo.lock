@@ -2144,10 +2144,13 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "jni-sys",
+ "libc",
+ "sha2",
  "skyward-files",
  "skyward-info",
  "skyward-ui",
  "skyward-vab",
+ "zip",
 ]
 
 [[package]]
