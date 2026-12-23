@@ -81,6 +81,7 @@ fun MiuixHomePage(
     // ROM 数量只有一份口径：ROM 总数（内置 + 本地 + 旧格式），点进去就是列表的行数。
     // 以前读的是 availableRoms（只管「已解包、可直接启动」那一档），新装应用的卡片因此显示 0。
     val romTotal by appState.romTotal.collectAsStateWithLifecycle()
+    val recoverySummary = io.a10vm.ui.navigation.recoveryCountSummary()
 
     MiuixSettingsScaffold(
         title = title,
@@ -102,7 +103,7 @@ fun MiuixHomePage(
 
         miuixSection {
             BasicComponent(title = me.kanadex.geometryos.recovery.RecoveryImages.TITLE,
-                summary = "查看内置镜像或导入恢复镜像", onClick = { navigator.push(Route.RecoveryList) })
+                summary = recoverySummary, onClick = { navigator.push(Route.RecoveryList) })
         }
         miuixSection {
             BasicComponent(title = "备份管理", summary = backupState.backupCountSummary,
@@ -114,11 +115,11 @@ fun MiuixHomePage(
             BasicComponent(title = "机型", summary = Build.MANUFACTURER + " " + Build.MODEL)
             BasicComponent(
                 title = "系统",
-                summary = "Android " + Build.VERSION.RELEASE + " · API " + Build.VERSION.SDK_INT,
+                summary = "Android " + Build.VERSION.RELEASE + "  API " + Build.VERSION.SDK_INT,
             )
             BasicComponent(
                 title = "支持的 ABI",
-                summary = Build.SUPPORTED_ABIS.joinToString(" · "),
+                summary = Build.SUPPORTED_ABIS.joinToString(" / "),
             )
         }
 

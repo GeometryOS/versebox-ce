@@ -88,11 +88,21 @@ jobs:
       - uses: ./.github/actions/setup-android
       - name: 验证Rust品牌Logo动效
         run: cargo test --manifest-path app/src/main/rust/Cargo.toml --locked --offline
+      - name: 构建网络 ADB 协议夹具
+        run: |
+          set -euo pipefail
+          test -x "$(command -v clang++)"
+          test -x "$ANDROID_HOME/platform-tools/adb"
+          python3 -B tools/versebox-adb.py --self-test
+          python3 -B guest-runtime/adb/build.py --linux-test . guest-runtime/build/network-adb/linux
+          test -x guest-runtime/build/network-adb/linux/adbd
+          echo "VERSEBOX_TEST_ADBD=$PWD/guest-runtime/build/network-adb/linux/adbd" >> "$GITHUB_ENV"
+          echo "VERSEBOX_TEST_ADB=$ANDROID_HOME/platform-tools/adb" >> "$GITHUB_ENV"
       - name: 运行Android侧单元测试
         run: |
           set -euo pipefail
           ./gradlew --no-daemon --console=plain \
-            :app:verifyClientUi :guest-runtime:testDebugUnitTest :app:testDebugUnitTest \
+            :app:verifyClientUi :guest-runtime:buildNetworkAdbd :guest-runtime:testDebugUnitTest :app:testDebugUnitTest \
             -x :app:verifyRecoveryAssets \
             -x :app:stageRomAssets -x :app:verifyRomAssets -PciSkipNativeVerify=true
       - uses: ./.github/actions/test-report

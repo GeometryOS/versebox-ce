@@ -306,7 +306,7 @@ internal fun GuestExportScreen(id: String, miuix: Boolean, blur: Boolean) {
                         Column {
                             draft.files.forEach { row -> BasicComponent(title = row.label, summary = row.key) }
                             draft.folders.forEach { row ->
-                                BasicComponent(title = row.label, summary = "文件夹 · " + row.key)
+                                BasicComponent(title = row.label, summary = "文件夹  " + row.key)
                             }
                         }
                     }
@@ -505,7 +505,7 @@ private fun MaterialExportScreen(
                         }
                         draft.folders.forEach { row ->
                             item(animatedVisibility = expansion.files) {
-                                BaseWidget(title = row.label, description = "文件夹 · " + row.key)
+                                BaseWidget(title = row.label, description = "文件夹  " + row.key)
                             }
                         }
                     }
@@ -541,5 +541,5 @@ private fun GuestExportArchive.Progress.displayText(): String {
         GuestExportArchive.Phase.Reused -> "复用已准备的文件"
         GuestExportArchive.Phase.Saving -> "正在保存"
     }
-    return label + " " + index + "/" + count + " · " + bytes + " 字节"
+    return label + " " + index + "/" + count + " / " + bytes + " 字节"
 }

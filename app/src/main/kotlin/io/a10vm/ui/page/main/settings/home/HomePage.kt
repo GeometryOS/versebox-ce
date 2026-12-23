@@ -77,6 +77,7 @@ fun HomePage(
     // ROM 数量只有一份口径：ROM 总数（内置 + 本地 + 旧格式），与 ROM 管理列表的行数一致。
     // 以前读的是 availableRoms（只管「已解包、可直接启动」那一档），新装应用的卡片因此显示 0。
     val romTotal by appState.romTotal.collectAsStateWithLifecycle()
+    val recoverySummary = io.a10vm.ui.navigation.recoveryCountSummary()
 
     val topAppBarState = rememberTopAppBarState()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(topAppBarState)
@@ -162,7 +163,7 @@ fun HomePage(
                         io.a10vm.ui.page.main.widget.setting.NavigationItemWidget(
                             icon = io.a10vm.ui.icons.AppIcons.Update,
                             title = me.kanadex.geometryos.recovery.RecoveryImages.TITLE,
-                            description = "查看内置镜像或导入恢复镜像",
+                            description = recoverySummary,
                             onClick = { navigator.push(Route.RecoveryList) },
                         )
                     }
@@ -194,14 +195,14 @@ fun HomePage(
                         BaseWidget(
                             title = "系统",
                             description = "Android " + Build.VERSION.RELEASE +
-                                    " · API " + Build.VERSION.SDK_INT,
+                                    "  API " + Build.VERSION.SDK_INT,
                             iconPlaceholder = false,
                         )
                     }
                     item {
                         BaseWidget(
                             title = "支持的 ABI",
-                            description = Build.SUPPORTED_ABIS.joinToString(" · "),
+                            description = Build.SUPPORTED_ABIS.joinToString(" / "),
                             iconPlaceholder = false,
                         )
                     }

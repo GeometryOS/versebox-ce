@@ -3,6 +3,12 @@
 package io.a10vm.ui.navigation
 
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
+import me.kanadex.geometryos.network.AdbDraft
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import me.kanadex.geometryos.display.android.GuestSettingAction
+import me.kanadex.geometryos.network.NetworkAdbViewModel
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -27,6 +33,27 @@ import me.kanadex.geometryos.shared.vmsettings.GuestSettings
  * 由导航容器提供同一个实例，其余状态随页面离开组合而释放。
  */
 internal val LocalBackup = staticCompositionLocalOf<BackupViewModel> { error("Backup navigation host missing") }
+
+@Composable
+internal fun rememberVmNetwork(id: String): NetworkAdbViewModel {
+    val context = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    return rememberSaveable(id, saver = Saver<NetworkAdbViewModel, AdbDraft>(
+        save = { it.snapshot },
+        restore = { NetworkAdbViewModel(context, id, scope, it) },
+    )) { NetworkAdbViewModel(context, id, scope) }
+}
+
+@Composable
+internal fun recoveryCountSummary(): String {
+    val model = rememberGuestSettingViewModel(null, GuestSettings.recovery)
+    val state by model.state.collectAsStateWithLifecycle()
+    LifecycleResumeEffect(model) {
+        model.dispatch(GuestSettingAction.RefreshRecovery)
+        onPauseOrDispose { }
+    }
+    return state.recovery?.summary.orEmpty()
+}
 
 @Composable
 internal fun rememberBackupViewModel(): BackupViewModel {

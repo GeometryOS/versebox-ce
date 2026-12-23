@@ -70,6 +70,12 @@ sealed interface Route : NavKey {
     data class VmTaskQueue(val id: String) : Route
 
     @Serializable
+    data class NetworkAdb(val id: String) : Route
+
+    @Serializable
+    data class AdbComputer(val id: String, val fingerprint: String) : Route
+
+    @Serializable
     data class VmImport(val id: String) : Route
 
     @Serializable

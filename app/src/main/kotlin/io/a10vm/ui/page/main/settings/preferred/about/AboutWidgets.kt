@@ -60,7 +60,7 @@ fun StatusWidget(viewModel: AboutViewModel, useBlur: Boolean) {
             io.a10vm.ui.brand.VerseBoxLogo(nameColor = MaterialTheme.colorScheme.onSurface)
             Text(
                 modifier = Modifier.fillMaxWidth(),
-                text = levelText + " · " + AppConfig.VERSION_NAME + " (" + AppConfig.VERSION_CODE + ")",
+                text = levelText + " / " + AppConfig.VERSION_NAME + " (" + AppConfig.VERSION_CODE + ")",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,

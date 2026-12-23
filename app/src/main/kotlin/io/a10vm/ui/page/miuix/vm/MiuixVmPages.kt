@@ -47,6 +47,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.a10vm.runtime.RenameResult
 import io.a10vm.ui.icons.AppIcons
+import io.a10vm.ui.navigation.rememberVmNetwork
+import me.kanadex.geometryos.shared.vmsettings.GuestSettingCategories
+import me.kanadex.geometryos.shared.vmsettings.VmSettingDispatcher
+import top.yukonga.miuix.kmp.basic.BadgedBox
+import io.a10vm.ui.page.miuix.settings.MiuixVmCountBadge
 import io.a10vm.ui.icons.AppMiuixIcons
 import io.a10vm.ui.navigation.LocalNavigator
 import io.a10vm.ui.navigation.Route
@@ -241,12 +246,20 @@ fun MiuixVmManagePage(id: String, useBlur: Boolean) {
     val screenOffSummary = guestSettingSummary(device, screenOff)
     val recovery = GuestSettings.recovery
     val recoverySummary = guestSettingSummary(device, recovery)
+    val network = rememberVmNetwork(id)
+    val adb by network.connection.collectAsStateWithLifecycle()
+    val count by network.runningTasks.collectAsStateWithLifecycle()
 
     MiuixSettingsScaffold(
         title = device?.name ?: "虚拟机",
         enableBlur = useBlur,
         showBackButton = true,
         topBarActions = {
+            IconButton(onClick = { navigator.push(Route.VmTaskQueue(id)) }) {
+                BadgedBox(badge = { if (count > 0) MiuixVmCountBadge(count) }) {
+                    Icon(AppIcons.History, contentDescription = "当前虚拟机任务队列")
+                }
+            }
             var menuOpen by remember { mutableStateOf(false) }
             Box {
                 IconButton(onClick = { menuOpen = true }, holdDownState = menuOpen) {
@@ -263,10 +276,14 @@ fun MiuixVmManagePage(id: String, useBlur: Boolean) {
                                 device?.let { VmActions.startRecovery(context, appState, it) }
                             },
                         )
-                        BasicComponent(title = "当前虚拟机任务队列", onClick = {
-                            menuOpen = false
-                            navigator.push(Route.VmTaskQueue(id))
-                        })
+                        if (VmActions.showStopMenu(runtime)) BasicComponent(
+                            title = "停止虚拟机",
+                            titleColor = BasicComponentDefaults.titleColor(color = MiuixTheme.colorScheme.error),
+                            onClick = {
+                                menuOpen = false
+                                confirmStop = true
+                            },
+                        )
                     }
                 }
             }
@@ -328,7 +345,14 @@ fun MiuixVmManagePage(id: String, useBlur: Boolean) {
             }
         }
 
-        // 4. 「显示」分组：位于启动主按钮与「运行」之间（docs/display-settings/02 §2）。
+        if (VmActions.canStop(runtime)) miuixSection("电源") {
+            BasicComponent(
+                title = "停止虚拟机",
+                titleColor = BasicComponentDefaults.titleColor(color = MiuixTheme.colorScheme.error),
+                summary = "结束本次运行",
+                onClick = { confirmStop = true },
+            )
+        }
         miuixSection(GuestSettings.resolution.category.title) {
             BasicComponent(
                 title = VmDisplayTexts.TITLE,
@@ -371,14 +395,6 @@ fun MiuixVmManagePage(id: String, useBlur: Boolean) {
             )
         }
 
-        if (VmActions.canStop(runtime)) miuixSection("电源") {
-            BasicComponent(
-                title = "停止虚拟机",
-                titleColor = BasicComponentDefaults.titleColor(color = MiuixTheme.colorScheme.error),
-                summary = "结束本次运行",
-                onClick = { confirmStop = true },
-            )
-        }
 
         miuixSection("应用与文件") {
             BasicComponent(title = "导入", summary = "导入应用文件到虚拟机", enabled = VmActions.canImport(runtime),
@@ -388,18 +404,11 @@ fun MiuixVmManagePage(id: String, useBlur: Boolean) {
                 onClick = { navigator.push(Route.PathMapping(id)) })
         }
 
-        miuixSection("相机、声音与网络") {
+        miuixSection(GuestSettingCategories.NETWORK.title) {
             BasicComponent(
-                title = "开启麦克风",
-                summary = "允许客体录音",
-                enabled = VmActions.canImport(runtime),
-                onClick = { appState.enableMicrophone(id) },
-            )
-            BasicComponent(
-                title = "开启相机",
-                summary = "允许客体拍照",
-                enabled = VmActions.canImport(runtime),
-                onClick = { appState.enableCamera(id) },
+                title = VmSettingDispatcher.ADB_TITLE,
+                summary = adb.summary,
+                onClick = { navigator.push(Route.NetworkAdb(id)) },
             )
             BasicComponent(
                 title = "设置手机 Wi-Fi",
@@ -415,8 +424,23 @@ fun MiuixVmManagePage(id: String, useBlur: Boolean) {
             )
         }
 
+        miuixSection("相机与声音") {
+            BasicComponent(
+                title = "开启麦克风",
+                summary = "允许客体录音",
+                enabled = VmActions.canImport(runtime),
+                onClick = { appState.enableMicrophone(id) },
+            )
+            BasicComponent(
+                title = "开启相机",
+                summary = "允许客体拍照",
+                enabled = VmActions.canImport(runtime),
+                onClick = { appState.enableCamera(id) },
+            )
+        }
+
         miuixSection("备份") {
-            BasicComponent(title = "备份虚拟机", onClick = {
+            BasicComponent(title = "备份虚拟机", enabled = VmActions.canBackup(runtime), onClick = {
                 backup.dispatch(me.kanadex.geometryos.backup.BackupAction.Capture(id))
             })
         }

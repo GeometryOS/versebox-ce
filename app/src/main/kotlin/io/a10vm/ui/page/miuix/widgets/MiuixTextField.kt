@@ -26,7 +26,10 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
-fun MiuixHintTextField(value: String, onValueChange: (String) -> Unit, labelText: String, modifier: Modifier = Modifier) {
+fun MiuixHintTextField(
+    value: String, onValueChange: (String) -> Unit, labelText: String, modifier: Modifier = Modifier,
+    textDecoration: androidx.compose.ui.text.style.TextDecoration? = null,
+) {
     // Setup InteractionSource to detect focus changes.
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
@@ -60,7 +63,8 @@ fun MiuixHintTextField(value: String, onValueChange: (String) -> Unit, labelText
             ),
         interactionSource = interactionSource,
         textStyle = TextStyle.Default.copy(
-            textAlign = TextAlign.End, // Text inside innerTextField aligns right
+            textAlign = TextAlign.End,
+            textDecoration = textDecoration,
             color = MiuixTheme.colorScheme.onBackground,
         ),
         cursorBrush = SolidColor(MiuixTheme.colorScheme.primary),

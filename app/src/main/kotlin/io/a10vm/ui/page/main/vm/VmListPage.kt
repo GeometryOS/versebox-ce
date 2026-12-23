@@ -364,7 +364,7 @@ private fun VmCard(
             Text(
                 text = buildString {
                     append(VmActions.deviceSubtitle(device, romTitle))
-                    if (device.legacy) append(" · 已有数据")
+                    if (device.legacy) append("，已有数据")
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -469,24 +469,41 @@ internal fun RenameDialog(
 ) {
     var name by remember(device.id) { mutableStateOf(device.name) }
     var error by remember(device.id) { mutableStateOf<String?>(null) }
+    MaterialNameDialog(
+        title = "重命名虚拟机", label = "名称", value = name, error = error,
+        onValueChange = { name = it; error = null }, onDismiss = onDismiss,
+        onConfirm = {
+            if (!VmActions.canSubmit(name)) {
+                error = "名字不能为空，且最长 " + VmRegistry.MAX_NAME_LENGTH + " 个字"
+            } else {
+                val result = onConfirm(name)
+                if (result !is RenameResult.Renamed) error = VmActions.renameMessage(result)
+            }
+        },
+    )
+}
 
+@Composable
+internal fun MaterialNameDialog(
+    title: String, label: String, value: String, error: String?,
+    onValueChange: (String) -> Unit, onDismiss: () -> Unit, onConfirm: () -> Unit,
+    enabled: Boolean = true,
+) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("重命名虚拟机") },
+        title = { Text(title) },
         text = {
             Column {
                 OutlinedTextField(
-                    value = name,
-                    onValueChange = {
-                        name = it
-                        error = null
-                    },
+                    value = value,
+                    onValueChange = onValueChange,
+                    enabled = enabled,
                     singleLine = true,
-                    label = { Text("名称") },
+                    label = { Text(label) },
                 )
                 if (error != null) {
                     Text(
-                        text = error!!,
+                        text = error,
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(top = 8.dp),
@@ -496,18 +513,12 @@ internal fun RenameDialog(
         },
         confirmButton = {
             TextButton(
-                onClick = {
-                    if (!VmActions.canSubmit(name)) {
-                        error = "名字不能为空，且最长 " + VmRegistry.MAX_NAME_LENGTH + " 个字"
-                    } else {
-                        val result = onConfirm(name)
-                        if (result !is RenameResult.Renamed) error = VmActions.renameMessage(result)
-                    }
-                },
+                enabled = enabled,
+                onClick = onConfirm,
             ) { Text("确定") }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
+            TextButton(onClick = onDismiss, enabled = enabled) { Text("取消") }
         },
     )
 }

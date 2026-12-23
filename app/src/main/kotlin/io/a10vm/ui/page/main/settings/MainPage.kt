@@ -460,7 +460,7 @@ private fun ColumnNavigation(
 }
 
 @Composable
-private fun VmCountBadge(showBadge: Boolean, vmCount: Int) {
+internal fun VmCountBadge(showBadge: Boolean, vmCount: Int) {
     AnimatedVisibility(
         visible = showBadge,
         enter = scaleIn() + fadeIn(),

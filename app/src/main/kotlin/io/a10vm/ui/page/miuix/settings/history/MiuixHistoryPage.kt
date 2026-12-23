@@ -242,7 +242,7 @@ fun MiuixHistoryPage(
                 title = "归档占用",
                 summary = AuditState.formatMegabytes(state.audit.archiveBytes) +
                     " / 上限 " + AuditState.formatMegabytes(state.audit.policy.archiveHardCap) +
-                    (if (state.audit.protectedCount > 0) " · 已保护 ${state.audit.protectedCount} 条失败记录" else ""),
+                    (if (state.audit.protectedCount > 0) "，已保护 ${state.audit.protectedCount} 条失败记录" else ""),
             )
             if (state.audit.pendingCleanup) {
                 BasicComponent(

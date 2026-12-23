@@ -1257,11 +1257,29 @@ val verifyClientUi by tasks.registering {
         include("**/*.kt")
         exclude("io/a10vm/ui/**")
     }
-    inputs.files(sources)
+    val client = fileTree("src/main/kotlin/io/a10vm/ui") { include("**/*.kt") }
+    inputs.files(sources, client)
     doLast {
+        val labels = client.filter { file ->
+            file.useLines { lines -> lines.any { line ->
+                val code = line.trimStart()
+                !code.startsWith("//") && !code.startsWith("*") && code.contains('"') && code.contains('·')
+            } }
+        }
+        check(labels.isEmpty()) { "客户端文案禁止使用中点分隔字段，发现 $labels" }
         val composition = Regex("""(?m)^\s*(?:@(?:androidx\.compose\.runtime\.)?Composable\b|import\s+androidx\.compose\.runtime\.Composable\b)""")
         val pages = sources.filter { composition.containsMatchIn(it.readText()) }
         check(pages.isEmpty()) { "客户端页面应位于 io/a10vm/ui 目录下，发现 $pages" }
     }
 }
 tasks.named("check") { dependsOn(verifyClientUi) }
+
+tasks.withType<Test>().configureEach {
+    val daemon = providers.environmentVariable("VERSEBOX_TEST_ADBD")
+    inputs.property("networkAdbFixture", daemon.isPresent)
+    if (daemon.isPresent) {
+        inputs.files(rootProject.fileTree("guest-runtime/adb"))
+        outputs.upToDateWhen { false }
+        outputs.cacheIf { false }
+    }
+}

@@ -472,7 +472,7 @@ private fun MiuixMainPagerContent(
  * 这里不算偏移、不画圆点、不改颜色（默认就是 miuix 的角标配色）。
  */
 @Composable
-private fun MiuixVmCountBadge(count: Int) {
+internal fun MiuixVmCountBadge(count: Int) {
     Badge { Text(text = count.toString()) }
 }
 

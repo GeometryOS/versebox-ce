@@ -262,7 +262,7 @@ fun HistoryPage(
                             description = AuditState.formatMegabytes(state.audit.archiveBytes) +
                                     " / 上限 " + AuditState.formatMegabytes(state.audit.policy.archiveHardCap) +
                                     (if (state.audit.protectedCount > 0) {
-                                        " · 已保护 ${state.audit.protectedCount} 条失败记录"
+                                        "，已保护 ${state.audit.protectedCount} 条失败记录"
                                     } else {
                                         ""
                                     }),

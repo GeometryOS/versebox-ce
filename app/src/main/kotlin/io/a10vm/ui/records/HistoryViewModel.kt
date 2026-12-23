@@ -184,14 +184,14 @@ class HistoryViewModel(
             val records = withContext(Dispatchers.IO) {
                 runCatching {
                     val window = taskQueueVmId?.let(registry::taskWindow)
-                    if (taskQueueVmId != null && window == null) return@runCatching emptyList()
                     store.query(
                         RecordFilter(
                             vmId = taskQueueVmId ?: snapshot.vmId,
                             kind = snapshot.kind,
                             status = snapshot.status,
                             from = window?.first,
-                            to = window?.second,
+                            to = window?.second ?: if (taskQueueVmId != null && window == null) 0L else null,
+                            includeAdbAfterStop = taskQueueVmId != null,
                         ),
                     )
                 }.getOrElse { emptyList() }

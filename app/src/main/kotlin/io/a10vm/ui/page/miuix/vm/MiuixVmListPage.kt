@@ -326,7 +326,7 @@ private fun MiuixVmCard(
             Text(
                 text = buildString {
                     append(VmActions.deviceSubtitle(device, romTitle))
-                    if (device.legacy) append(" · 已有数据")
+                    if (device.legacy) append("，已有数据")
                 },
                 style = MiuixTheme.textStyles.body2,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
@@ -447,20 +447,37 @@ fun MiuixRenameDialog(
 ) {
     var name by remember(device.id) { mutableStateOf(device.name) }
     var error by remember(device.id) { mutableStateOf<String?>(null) }
+    MiuixNameDialog(
+        title = "重命名虚拟机", label = "名称", value = name, error = error,
+        onValueChange = { name = it; error = null }, onDismiss = onDismiss,
+        onConfirm = {
+            if (!VmActions.canSubmit(name)) {
+                error = "名字不能为空，且最长 " + io.a10vm.runtime.VmRegistry.MAX_NAME_LENGTH + " 个字"
+            } else {
+                val result = onConfirm(name)
+                if (result !is RenameResult.Renamed) error = VmActions.renameMessage(result)
+            }
+        },
+    )
+}
 
+@Composable
+internal fun MiuixNameDialog(
+    title: String, label: String, value: String, error: String?,
+    onValueChange: (String) -> Unit, onDismiss: () -> Unit, onConfirm: () -> Unit,
+    enabled: Boolean = true,
+) {
     WindowDialog(
         show = true,
         onDismissRequest = onDismiss,
-        title = "重命名虚拟机",
+        title = title,
         content = {
             Column {
                 TextField(
-                    value = name,
-                    onValueChange = {
-                        name = it
-                        error = null
-                    },
-                    label = "名称",
+                    value = value,
+                    onValueChange = onValueChange,
+                    enabled = enabled,
+                    label = label,
                     useLabelAsPlaceholder = true,
                     singleLine = true,
                 )
@@ -480,19 +497,14 @@ fun MiuixRenameDialog(
                     TextButton(
                         modifier = Modifier.weight(1f),
                         text = "取消",
+                        enabled = enabled,
                         onClick = onDismiss,
                     )
                     TextButton(
                         modifier = Modifier.weight(1f),
                         text = "确定",
-                        onClick = {
-                            if (!VmActions.canSubmit(name)) {
-                                error = "名字不能为空，且最长 " + io.a10vm.runtime.VmRegistry.MAX_NAME_LENGTH + " 个字"
-                            } else {
-                                val result = onConfirm(name)
-                                if (result !is RenameResult.Renamed) error = VmActions.renameMessage(result)
-                            }
-                        },
+                        enabled = enabled,
+                        onClick = onConfirm,
                         colors = ButtonDefaults.textButtonColorsPrimary(),
                     )
                 }

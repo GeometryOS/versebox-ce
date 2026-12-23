@@ -151,7 +151,7 @@ fun MiuixRecordDetailPage(id: Long, useBlur: Boolean) {
                 BasicComponent(title = "设备", summary = record.vmName)
                 BasicComponent(
                     title = "ROM",
-                    summary = (record.romName ?: record.romId) + " · API " + record.apiLevel,
+                    summary = (record.romName ?: record.romId) + "  API " + record.apiLevel,
                 )
                 BasicComponent(
                     title = "概览",

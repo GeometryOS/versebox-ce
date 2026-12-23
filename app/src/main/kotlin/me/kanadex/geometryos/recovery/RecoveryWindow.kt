@@ -252,7 +252,7 @@ internal class RecoveryWindow(
         this[16] = presented
     }
     override fun error() = failure
-    override fun description() = "Skyward · " + geometry.summary
+    override fun description() = "Skyward / " + geometry.summary
     override fun requestExit(): Boolean {
         stopping = true
         input.offer(Input(-1))

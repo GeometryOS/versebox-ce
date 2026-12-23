@@ -303,6 +303,16 @@ fun VerseBoxNavContainer(uiState: ThemeState, mainContent: @Composable () -> Uni
                     }
                 }
             }
+            entry<Route.NetworkAdb>(swipeDismiss = swipeBackDirection) { key ->
+                VerseBoxNavEntry(interceptPredictiveBack, onBack) {
+                    io.a10vm.ui.page.NetworkAdbPage(key.id, uiState.useMiuix, useBlur)
+                }
+            }
+            entry<Route.AdbComputer>(swipeDismiss = swipeBackDirection) { key ->
+                VerseBoxNavEntry(interceptPredictiveBack, onBack) {
+                    io.a10vm.ui.page.AdbComputerPage(key.id, key.fingerprint, uiState.useMiuix, useBlur)
+                }
+            }
             entry<Route.VmTaskQueue>(swipeDismiss = swipeBackDirection) { key ->
                 VerseBoxNavEntry(interceptPredictiveBack, onBack) {
                     val padding = androidx.compose.foundation.layout.PaddingValues()

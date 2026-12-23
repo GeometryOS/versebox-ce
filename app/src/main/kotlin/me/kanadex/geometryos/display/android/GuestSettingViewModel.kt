@@ -58,6 +58,7 @@ internal data class GuestSettingState(
 private data class GuestSettingDerivation(val token: String, val options: List<GuestSettingOption>)
 
 internal data class RecoveryPanel(val groups: List<Group>, val missing: Boolean) {
+    val summary = "共 ${groups.sumOf { group -> group.items.count { it.token != GuestSettings.FOLLOW } }} 个 Recovery"
     data class Group(val title: String, val items: List<GuestSettingOption>)
 
     companion object {
@@ -74,7 +75,7 @@ internal data class RecoveryPanel(val groups: List<Group>, val missing: Boolean)
                 for (builtin in listOf(true, false)) {
                     val rows = images.filter { it.builtin == builtin }.map { image ->
                         GuestSettingOption(image.token, RecoveryImages.title(image.token),
-                            if (builtin) "内置 · ARM64" else "%.1f MiB".format(image.size / 1048576.0))
+                            if (builtin) "ARM64" else "%.1f MiB".format(image.size / 1048576.0))
                     }
                     add(Group(if (builtin) "内置 Recovery" else "已导入", rows))
                 }

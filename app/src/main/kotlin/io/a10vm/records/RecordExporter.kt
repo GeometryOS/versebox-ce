@@ -109,7 +109,7 @@ object RecordExporter {
         appendLine("VerseBox 运行记录")
         appendLine("================")
         appendLine("虚拟机      ：${record.vmName}（${record.vmId}）")
-        appendLine("系统        ：${record.romName ?: record.romId} · Android ${record.androidVersion ?: "?"} · API ${record.apiLevel}")
+        appendLine("系统        ：${record.romName ?: record.romId}  Android ${record.androidVersion ?: "?"}  API ${record.apiLevel}")
         appendLine("事件        ：${record.kind.label}")
         appendLine("结果        ：${record.status.label}")
         appendLine("结论        ：${record.headline}")
@@ -118,7 +118,7 @@ object RecordExporter {
         appendLine("耗时        ：${record.durationText}")
         appendLine("事件条数    ：${record.eventCount}")
         appendLine("应用        ：${record.appVersion}")
-        appendLine("宿主        ：${record.hostModel} · ${record.hostRelease}")
+        appendLine("宿主        ：${record.hostModel} / ${record.hostRelease}")
         val timeline = LogDigest.parse(RecordArchive.startupLog(context, record))
         if (timeline.isNotEmpty()) {
             appendLine()

@@ -171,7 +171,7 @@ fun RecordDetailPage(id: Long, useBlur: Boolean) {
                         NavigationItemWidget(
                             icon = AppIcons.Android,
                             title = "ROM",
-                            description = (record.romName ?: record.romId) + " · API " + record.apiLevel,
+                            description = (record.romName ?: record.romId) + "  API " + record.apiLevel,
                             onClick = {},
                         )
                     }

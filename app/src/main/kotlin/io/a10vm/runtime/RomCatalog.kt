@@ -29,7 +29,7 @@ data class RomSpec(
     val libMode: String = "apk",
 ) {
     /** 管理页、开机画面与导入提示统一使用的名称。 */
-    val title: String get() = "$name · API $apiLevel"
+    val title: String get() = "$name  API $apiLevel"
 }
 
 /** Discovers the guest platforms packaged in this APK from their YAML descriptors. */

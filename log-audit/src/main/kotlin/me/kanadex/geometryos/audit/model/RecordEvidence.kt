@@ -66,7 +66,7 @@ data class RecordEvidence(
         val stored = formatBytes(bytes)
         if (truncated == null) return stored
         val original = originalBytes?.let(::formatBytes) ?: "更大"
-        return "$stored · $truncated（原始 $original）"
+        return "$stored / $truncated（原始 $original）"
     }
 
     private fun formatBytes(bytes: Long): String = when {

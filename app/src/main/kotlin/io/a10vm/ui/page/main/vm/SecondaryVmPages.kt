@@ -69,6 +69,11 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.a10vm.runtime.RenameResult
 import io.a10vm.ui.icons.AppIcons
+import io.a10vm.ui.navigation.rememberVmNetwork
+import me.kanadex.geometryos.shared.vmsettings.GuestSettingCategories
+import me.kanadex.geometryos.shared.vmsettings.VmSettingDispatcher
+import androidx.compose.material3.BadgedBox
+import io.a10vm.ui.page.main.settings.VmCountBadge
 import io.a10vm.ui.navigation.LocalNavigator
 import io.a10vm.ui.navigation.Route
 import io.a10vm.ui.page.main.widget.setting.NavigationItemWidget
@@ -282,6 +287,9 @@ fun VmManagePage(id: String, useBlur: Boolean) {
     val screenOffSummary = guestSettingSummary(device, screenOff)
     val recovery = GuestSettings.recovery
     val recoverySummary = guestSettingSummary(device, recovery)
+    val network = rememberVmNetwork(id)
+    val adb by network.connection.collectAsStateWithLifecycle()
+    val count by network.runningTasks.collectAsStateWithLifecycle()
 
     Scaffold(
         modifier = Modifier
@@ -294,6 +302,11 @@ fun VmManagePage(id: String, useBlur: Boolean) {
                 windowInsets = TopAppBarDefaults.windowInsets.add(WindowInsets(left = 12.dp)),
                 title = { Text(device?.name ?: "虚拟机") },
                 actions = {
+                    IconButton(onClick = { navigator.push(Route.VmTaskQueue(id)) }) {
+                        BadgedBox(badge = { VmCountBadge(count > 0, count) }) {
+                            Icon(AppIcons.History, contentDescription = "当前虚拟机任务队列")
+                        }
+                    }
                     var menuOpen by remember { mutableStateOf(false) }
                     Box {
                         IconButton(onClick = { menuOpen = true }) {
@@ -308,10 +321,13 @@ fun VmManagePage(id: String, useBlur: Boolean) {
                                     device?.let { VmActions.startRecovery(context, appState, it) }
                                 },
                             )
-                            DropdownMenuItem(text = { Text("当前虚拟机任务队列") }, onClick = {
-                                menuOpen = false
-                                navigator.push(Route.VmTaskQueue(id))
-                            })
+                            if (VmActions.showStopMenu(runtime)) DropdownMenuItem(
+                                text = { Text("停止虚拟机", color = MaterialTheme.colorScheme.error) },
+                                onClick = {
+                                    menuOpen = false
+                                    confirmStop = true
+                                },
+                            )
                         }
                     }
                 },
@@ -441,7 +457,20 @@ fun VmManagePage(id: String, useBlur: Boolean) {
                 }
             }
 
-            // 4. 「显示」分组：位于启动主按钮与「运行」之间（docs/display-settings/02 §2）。
+            item {
+                if (VmActions.canStop(runtime)) SegmentedColumn(title = "电源") {
+                    item {
+                        BaseWidget(
+                            icon = AppIcons.Stop,
+                            iconColor = MaterialTheme.colorScheme.error,
+                            title = "停止虚拟机",
+                            titleStyle = MaterialTheme.typography.titleMedium.copy(color = MaterialTheme.colorScheme.error),
+                            description = "结束本次运行",
+                            onClick = { confirmStop = true },
+                        )
+                    }
+                }
+            }
             item {
                 SegmentedColumn(title = GuestSettings.resolution.category.title) {
                     item {
@@ -505,20 +534,6 @@ fun VmManagePage(id: String, useBlur: Boolean) {
                 }
             }
 
-            item {
-                if (VmActions.canStop(runtime)) SegmentedColumn(title = "电源") {
-                    item {
-                        BaseWidget(
-                            icon = AppIcons.Stop,
-                            iconColor = MaterialTheme.colorScheme.error,
-                            title = "停止虚拟机",
-                            titleStyle = MaterialTheme.typography.titleMedium.copy(color = MaterialTheme.colorScheme.error),
-                            description = "结束本次运行",
-                            onClick = { confirmStop = true },
-                        )
-                    }
-                }
-            }
 
             item {
                 SegmentedColumn(title = "应用与文件") {
@@ -531,6 +546,16 @@ fun VmManagePage(id: String, useBlur: Boolean) {
                             icon = AppIcons.Folder,
                             description = "把实体机的文件夹链接进虚拟机",
                             onClick = { navigator.push(Route.PathMapping(id)) },
+                        )
+                    }
+                }
+                SegmentedColumn(title = GuestSettingCategories.NETWORK.title) {
+                    item {
+                        NavigationItemWidget(
+                            icon = AppIcons.Terminal,
+                            title = VmSettingDispatcher.ADB_TITLE,
+                            description = adb.summary,
+                            onClick = { navigator.push(Route.NetworkAdb(id)) },
                         )
                     }
                 }
@@ -552,7 +577,7 @@ fun VmManagePage(id: String, useBlur: Boolean) {
             item {
                 SegmentedColumn(title = "备份") {
                     item {
-                        NavigationItemWidget(icon = AppIcons.Save, title = "备份虚拟机", description = "", onClick = {
+                        BaseWidget(icon = AppIcons.Save, title = "备份虚拟机", enabled = VmActions.canBackup(runtime), onClick = {
                             backup.dispatch(me.kanadex.geometryos.backup.BackupAction.Capture(id))
                         })
                     }
