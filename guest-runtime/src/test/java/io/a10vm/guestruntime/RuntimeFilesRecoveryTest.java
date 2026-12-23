@@ -31,9 +31,10 @@ public final class RuntimeFilesRecoveryTest {
     }
 
     @Test
-    public void codecInputDefaultIsScopedToTheSoftwareOnlyDesktop() throws Exception {
+    public void unrelatedMediaProfilesKeepTheirInputSurfaceDefaults() throws Exception {
         for (DesktopProfile other : Arrays.asList(
                 profile(28, false, "media-codec"), profile(29, false, "media-codec"),
+                profile(29, true), profile(28, true),
                 profile(36, false, "media-codec"), profile(35, false, "media"),
                 profile(35, true, "media-codec"), profile(35, false, "media-codec", "media-omx"),
                 new DesktopProfile(new JSONObject()))) {
@@ -41,6 +42,36 @@ public final class RuntimeFilesRecoveryTest {
             assertFalse(GuestRuntime.configureDisplayProperties(lines, 480, other));
             assertEquals(Arrays.asList("ro.sf.lcd_density=480"), lines);
         }
+    }
+
+    private static JSONObject redroid10Inputs() throws Exception {
+        return new JSONObject().put("frameworkSdk", 29).put("files", new JSONArray()
+                .put(new JSONObject().put("logical", "media-omx").put("source", "project-a10"))
+                .put(new JSONObject().put("logical", "media-codec").put("source", "redroid10"))
+                .put(new JSONObject().put("logical", "libsfplugin_ccodec.so").put("source", "redroid10")));
+    }
+
+    @Test
+    public void android10UsesLocalInputOnlyForItsFullRedroidCodecBridge() throws Exception {
+        DesktopProfile q = new DesktopProfile(redroid10Inputs());
+        List<String> lines = new ArrayList<>();
+        assertTrue(GuestRuntime.configureDisplayProperties(lines, 420, q));
+        assertFalse(GuestRuntime.configureDisplayProperties(lines, 480, q));
+        assertEquals(Arrays.asList("ro.sf.lcd_density=480", "debug.stagefright.c2inputsurface=-1"), lines);
+
+        for (int i = 0; i < 3; ++i) {
+            JSONObject other = redroid10Inputs();
+            other.getJSONArray("files").getJSONObject(i).put("source", "vendor");
+            assertFalse(new DesktopProfile(other).needsLocalCodecInputSurface());
+        }
+        for (int sdk : new int[]{28, 35, 36})
+            assertFalse(new DesktopProfile(redroid10Inputs().put("frameworkSdk", sdk)).needsLocalCodecInputSurface());
+        JSONObject reduced = redroid10Inputs().put("runtimeProfile", new JSONObject().put("media", false));
+        assertFalse(new DesktopProfile(reduced).needsLocalCodecInputSurface());
+
+        List<String> custom = new ArrayList<>(Arrays.asList("# display", " debug.stagefright.c2inputsurface = 1"));
+        assertFalse(GuestRuntime.configureDisplayProperties(custom, 420, q));
+        assertEquals(Arrays.asList("# display", " debug.stagefright.c2inputsurface = 1", "ro.sf.lcd_density=420"), custom);
     }
 
     @Test

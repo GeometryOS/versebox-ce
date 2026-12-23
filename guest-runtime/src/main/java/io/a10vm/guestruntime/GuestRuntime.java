@@ -312,8 +312,7 @@ public final class GuestRuntime {
      * 顺序固定为 `prepare() → applyDisplayDensity() → startDesktop()`，
      * 所以每次启动都写一遍是幂等的、也是必须的。
      *
-     * <p>三个运行时域共用这条播种链。缺少 OMX 的 Android 15 软件编码配置
-     * 在同一次替换中补齐显示采集所需的输入面默认值。
+     * <p>依据实例媒体服务清单，在同一次替换中补齐编码输入面默认值。
      *
      * @param densityDpi 目标 DPI（Kotlin 侧已按 120..960 校验过，这里再挡一次）
      */
@@ -328,7 +327,7 @@ public final class GuestRuntime {
         Files.write(staging.toPath(), lines, StandardCharsets.UTF_8);
         Files.move(staging.toPath(), prop.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         startupLog.record("DISPLAY", "guest display " + densityDpi + "dpi (ro.sf.lcd_density)");
-        if (localSurface) startupLog.record("DISPLAY", "Codec2 local input surface (no media-omx)");
+        if (localSurface) startupLog.record("DISPLAY", "Codec2 local input surface (API " + files.frameworkSdk() + ")");
     }
 
     static boolean configureDisplayProperties(List<String> lines, int densityDpi, DesktopProfile profile) {
@@ -347,7 +346,7 @@ public final class GuestRuntime {
         }
         if (!replaced) lines.add("ro.sf.lcd_density=" + densityDpi);
         if (explicitSurface || !profile.needsLocalCodecInputSurface()) return false;
-        // Codec2 服务不提供输入面时，-1 让 CCodec 使用进程内的 GraphicBufferSource。
+        // -1 让 CCodec 在进程内创建 GraphicBufferSource，保留编码器配置的帧尺寸。
         lines.add(inputSurface + "=-1");
         return true;
     }

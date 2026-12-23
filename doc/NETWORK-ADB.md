@@ -23,7 +23,7 @@ export VERSEBOX_TEST_ADB="$ANDROID_HOME/platform-tools/adb"
 | NetworkAdbProtocolTest | 未授权不能执行命令。验证 shell 退出码、exec 二进制输出隔离、嵌套目录内 131073 字节文件往返、短文件覆盖、不可写目标、forward 经抽象套接字与 reverse 双向往返、撤销后重新请求授权 |
 | build.py | 对各 API 和 Linux 的 SYNC 目标文件检查未定义符号，禁止同步过程额外请求修改文件或目录属主。Linux 夹具需有 nm，Android 目标使用 NDK 的 llvm-nm |
 | verifyClientUi | 页面声明位置和客户端中点分隔符 |
-| RuntimeFilesRecoveryTest | 检查 Android 15 缺少 OMX 的软件编码配置、显式属性优先、实例恢复及重复启动。检查其他 API 和完整媒体配置的属性不变 |
+| RuntimeFilesRecoveryTest | 核对 Android 10 的媒体组件组合、Android 15 缺少 OMX 的软件编码配置、ROM 显式属性优先、实例恢复及重复启动。对照其他 API 和未匹配的媒体配置 |
 | tools/verify-app-apk.py | 最终安装包包含三个 ARM64 动态执行文件及既有启动依赖 |
 | tools/versebox-adb.py --self-test | 校验地址、实例、点选设备、重复发布、授权等待及端口切换。离线夹具不连接真实设备 |
 
@@ -50,5 +50,16 @@ Linux 夹具验证协议。实体机需分别验证 Android 9、10、15 的客�
 关闭重连工具不会主动断开现有传输。下次重启监听或点已保存设备时，需要电脑再次接收请求。
 
 ## Android Studio 远程显示
+
+网络 ADB 共用传输实现，按客体 `frameworkSdk` 交付可执行文件。Studio 代理在客体中调用 MediaCodec，新增运行时需要分别验收传输和编码。回环测试不覆盖客体图形栈。
+
+| 观察点 | 检查路径 |
+| --- | --- |
+| Android 10 的 VP8 编码报 22 | 对照 `framework-media-omx.log` 的 0×0 和 `framework-media-codec.log` 的 1×1。检查完整媒体组的 project-a10 OMX、redroid10 Codec2 服务及 CCodec 插件 |
+| Android 15 在创建输入面时退出 | 核对调用位置及媒体服务清单。检查精简配置是否有 media-codec 且无 media-omx |
+
+以上两种配置由 `DesktopProfile` 选择进程内输入面。核对实例启动记录中的 `Codec2 local input surface` 和 `debug.stagefright.c2inputsurface`。ROM 显式值优先。其他配置保持镜像默认值。
+
+若 Android 10 已取到输入帧，随后报告编码组件死亡，核对实例的 `vm/framework-media-codec.log`。末行 `ubsan: mul-overflow` 有两类已修原因：一类是 VP8 微秒时间戳换算，另一类出现在连续出帧后的长帧间隔，VBR 缓冲换算和速率控制的整数乘积溢出。两类都由 Android 10 ROM 的派生源码修正。核对安装清单和实例内 `libvpx.so` 的哈希。该仓库的 `python3 vendor/media/prepare-vpx.py --test` 覆盖高时间戳、920×2044、10 Mbps、170 帧和编码 165 帧后 1.5 秒的帧间隔，宿主回环测试无法替代这一项。
 
 使用已授权实例的实际地址打开 Running Devices。按时间核对 idea.log 的同步、代理启动、套接字连接和首帧。若 sync-send 失败，检查具体文件和 errno，勿直接归因于编码器。若文件已传入，继续比对客体代理的退出码和错误输出。验收需确认画面持续更新且输入回到同一实例。另用 adb exec-out screencap -p 验证 PNG 签名及结束块，避免将二进制输出正常等同于实时串流正常。

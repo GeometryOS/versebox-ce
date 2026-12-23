@@ -6,7 +6,7 @@ import java.util.List;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/** Per-runtime desktop switches; Android 10 inputs keep the historical defaults. */
+/** Per-runtime desktop switches derived from the installed ROM manifest. */
 final class DesktopProfile {
     private final JSONObject inputs;
     private final JSONObject settings;
@@ -99,9 +99,10 @@ final class DesktopProfile {
     boolean audio() { return flag("audio", true); }
     boolean media() { return flag("media", true); }
 
-    // media() 启动完整服务组，含 media-omx。精简镜像则逐项声明服务。
     boolean needsLocalCodecInputSurface() {
-        if (inputs.optInt("frameworkSdk") != 35 || media()) return false;
+        int sdk = inputs.optInt("frameworkSdk");
+        if (sdk == 29) return media() && usesRedroid10CodecBridge();
+        if (sdk != 35 || media()) return false;
         JSONArray declared = services();
         boolean codec = false;
         for (int i = 0; i < declared.length(); ++i) {
@@ -113,6 +114,25 @@ final class DesktopProfile {
             if ("media-codec".equals(role) && "media-codec".equals(logical)) codec = true;
         }
         return codec;
+    }
+
+    // 这组 Q 媒体服务经远端 OMX 配置输入面时收到 0×0，BufferQueue 保留了 1×1。
+    private boolean usesRedroid10CodecBridge() {
+        JSONArray files = inputs.optJSONArray("files");
+        if (files == null) return false;
+        boolean omx = false;
+        boolean codec = false;
+        boolean plugin = false;
+        for (int i = 0; i < files.length(); ++i) {
+            JSONObject file = files.optJSONObject(i);
+            if (file == null) continue;
+            switch (file.optString("logical")) {
+                case "media-omx": omx = "project-a10".equals(file.optString("source")); break;
+                case "media-codec": codec = "redroid10".equals(file.optString("source")); break;
+                case "libsfplugin_ccodec.so": plugin = "redroid10".equals(file.optString("source")); break;
+            }
+        }
+        return omx && codec && plugin;
     }
 
     boolean installer() { return flag("installer", true); }
