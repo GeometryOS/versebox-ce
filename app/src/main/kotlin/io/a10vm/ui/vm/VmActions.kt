@@ -96,7 +96,13 @@ object VmActions {
     }
     fun canOpenDesktop(runtime: VmRuntime): Boolean = runtime.running && !runtime.busy
     fun canInspect(runtime: VmRuntime): Boolean = !runtime.busy && !runtime.recovery
-    fun canImport(runtime: VmRuntime): Boolean = runtime.running && !runtime.busy && !runtime.recovery
+    fun canImport(runtime: VmRuntime): Boolean =
+        me.kanadex.geometryos.shared.vmsettings.VmSettingDispatcher.transfer.available(runtime)
+
+    fun canBackup(runtime: VmRuntime): Boolean =
+        me.kanadex.geometryos.shared.vmsettings.VmSettingDispatcher.backup.available(runtime)
+
+    fun showStopMenu(runtime: VmRuntime): Boolean = runtime.running && !runtime.stopping
     fun startRecovery(context: android.content.Context, appState: AppState, device: VmDevice) {
         if (!canStart(appState.runtime(device.id))) return
         appState.requestVmStart(device.id, recovery = true)

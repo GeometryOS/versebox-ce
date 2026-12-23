@@ -750,8 +750,9 @@ class VmService : Service() {
                         inst.window = session.window
                         inst.window?.let { windows[inst.id] = it } ?: windows.remove(inst.id)
                         update(inst, "RUNNING",
-                            if (session.isRecovery) "${inst.name} 已启动 · Skyward Recovery"
-                            else "${inst.name} 已启动 · ${session.rom.name} 系统服务")
+                            if (session.isRecovery) "${inst.name} 已启动 Skyward Recovery"
+                            else "${inst.name} 已启动 ${session.rom.name} 系统服务")
+                        me.kanadex.geometryos.shared.vmsettings.VmSettingDispatcher.started(this, session)
                     }
                     STOP -> {
                         inst.runningSince = 0L
@@ -1027,10 +1028,7 @@ class VmService : Service() {
                     try {
                         if (inst.session === session && inst.state == "RUNNING" && !inst.busy.get()) {
                             val defaults = io.a10vm.ui.settings.AppPreferences.get(this).guestDefaults.value
-                            val settings = me.kanadex.geometryos.shared.vmsettings.GuestSettings
-                            session.updateDisplayPower(settings.shouldScreenOff(
-                                settings.selection(inst.device, settings.backgroundScreenOff), defaults,
-                            ))
+                            me.kanadex.geometryos.shared.vmsettings.VmSettingDispatcher.reconcile(session, inst.device, defaults)
                         }
                     }
                     catch (failure: Exception) { Log.w(TAG, "Display power: ${failure.message}") }
@@ -1089,7 +1087,7 @@ class VmService : Service() {
             PendingIntent.FLAG_IMMUTABLE)
         val text = when {
             running.isEmpty() -> "桌面运行中"
-            running.size == 1 -> "${running.first().name} · ${running.first().romSnapshot?.name ?: "Android"} 运行中"
+            running.size == 1 -> "${running.first().name} / ${running.first().romSnapshot?.name ?: "Android"} 运行中"
             else -> "${running.size} 个虚拟机运行中"
         }
         // 小图标用**应用自己的字形**（单色版，系统会按状态栏要求染成白色系）；
@@ -1124,12 +1122,12 @@ class VmService : Service() {
     private fun diagnosticText(inst: Instance): String {
         val info = packageManager.getPackageInfo(packageName, 0)
         val text = appLabel + " 运行记录（详细信息）\n虚拟机：${inst.name}（${inst.id}）\n" +
-                "ROM：${inst.rom?.name ?: inst.device.romId} · Android ${inst.rom?.androidVersion ?: "?"}" +
-                " · API ${inst.rom?.apiLevel ?: 0}\n" +
+                "ROM：${inst.rom?.name ?: inst.device.romId}  Android ${inst.rom?.androidVersion ?: "?"}" +
+                "  API ${inst.rom?.apiLevel ?: 0}\n" +
                 "数据目录：${registry.rootOf(inst.device).path}\n" +
                 "时间：${java.util.Date()}\n" +
                 "应用：$packageName ${info.versionName} (${info.longVersionCode})\n" +
-                "设备：${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE}\n" +
+                "设备：${Build.MANUFACTURER} ${Build.MODEL}  Android ${Build.VERSION.RELEASE}\n" +
                 "内核：${System.getProperty("os.version")}\n状态：${inst.state}\n最近操作：${inst.detail.take(2400)}\n" +
                 (inst.session?.logs() ?: "运行环境不可用：${inst.device.romId}")
         logChunks(text)
@@ -1197,6 +1195,7 @@ class VmService : Service() {
         }
         synchronized(inst) {
             registry.delete(inst.id)
+            me.kanadex.geometryos.network.NetworkAdb.get(this).forget(inst.id)
             VmRegistry.get(this).deleteMappings(inst.id)
             inst.deleted = true
         }

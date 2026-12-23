@@ -54,6 +54,8 @@ fun MiuixConfirmDialog(
     onConfirm: () -> Unit,
     onDismissRequest: () -> Unit,
     dismissText: String = "取消",
+    onDismissButton: () -> Unit = onDismissRequest,
+    extraContent: (@Composable () -> Unit)? = null,
 ) {
     WindowDialog(
         show = show,
@@ -65,6 +67,7 @@ fun MiuixConfirmDialog(
                 text = message,
                 color = MiuixTheme.colorScheme.onSurface,
             )
+            extraContent?.invoke()
             Spacer(modifier = Modifier.size(24.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -72,7 +75,7 @@ fun MiuixConfirmDialog(
             ) {
                 TextButton(
                     modifier = Modifier.weight(1f),
-                    onClick = onDismissRequest,
+                    onClick = onDismissButton,
                     text = dismissText,
                 )
                 TextButton(

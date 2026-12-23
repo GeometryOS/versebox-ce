@@ -3,6 +3,11 @@
 package me.kanadex.geometryos.shared.vmsettings
 
 import io.a10vm.runtime.VmDevice
+import android.content.Context
+import io.a10vm.runtime.NativeGraphicsSession
+import io.a10vm.ui.verse.VmRuntime
+import me.kanadex.geometryos.network.AdbSession
+import me.kanadex.geometryos.network.NetworkAdb
 import me.kanadex.geometryos.recovery.RecoveryImages
 import org.json.JSONObject
 import me.kanadex.geometryos.display.HostDisplay
@@ -27,7 +32,7 @@ internal class GuestSetting(
     val introduction: String? = null,
     val defaultToken: String,
     val canFollowGlobal: Boolean = true,
-    val requiresRestart: Boolean = false,
+    val policy: VmSettingPolicy = VmSettingPolicy(),
     val customInput: GuestSettingInput? = null,
     private val accepts: (String) -> Boolean,
     private val choices: (HostDisplay) -> List<GuestSettingOption>,
@@ -39,6 +44,7 @@ internal class GuestSetting(
     }
 
     val preferenceKey get() = GuestSettings.PREFERENCE_PREFIX + key
+    val requiresRestart get() = policy.effect == SettingEffect.Restart
 
     fun isConcrete(token: String): Boolean = token != GuestSettings.FOLLOW && accepts(token)
 
@@ -80,7 +86,8 @@ internal class GuestDisplayPowerPolicy {
 internal object GuestSettingCategories {
     val DISPLAY = GuestSettingCategory("display", VmDisplayTexts.GROUP, 10)
     val RUN = GuestSettingCategory("run", "运行", 20)
-    val all = listOf(DISPLAY, RUN).sortedBy { it.order }.also { categories ->
+    val NETWORK = GuestSettingCategory("network", "网络", 40)
+    val all = listOf(DISPLAY, RUN, NETWORK).sortedBy { it.order }.also { categories ->
         require(categories.distinctBy { it.key }.size == categories.size)
     }
 
@@ -103,7 +110,7 @@ internal object GuestSettings {
         title = VmDisplayTexts.TITLE,
         category = GuestSettingCategories.DISPLAY,
         defaultToken = VmDisplayMode.Default.token,
-        requiresRestart = true,
+        policy = VmSettingPolicy(effect = SettingEffect.Restart),
         accepts = displayModes::containsKey,
         choices = { host -> VmDisplayMode.ordered.map { GuestSettingOption(it.token, it.title(host), it.summary(host)) } },
         describe = { token, host -> VmDisplayMode.parse(token).resolve(host).summary },
@@ -126,6 +133,7 @@ internal object GuestSettings {
 
     val recovery = GuestSetting(
         key = "recovery",
+        policy = VmSettingPolicy(effect = SettingEffect.NextBoot),
         title = "Recovery",
         category = GuestSettingCategories.RUN,
         introduction = "选择下次进入恢复模式时使用的镜像。关机后，从虚拟机管理页右上角启动 Recovery。清除和文件操作会直接修改这台虚拟机的数据，请先备份。",
@@ -175,4 +183,85 @@ internal object GuestSettings {
 
     fun shouldScreenOff(raw: String?, defaults: Map<String, String>): Boolean =
         backgroundScreenOff.resolve(raw, defaults) == SCREEN_OFF_ENABLED
+}
+
+internal enum class SettingEffect { Live, NextBoot, Restart }
+internal enum class SettingAccess { Always, Running, Stopped }
+
+internal data class VmSettingPolicy(
+    val access: SettingAccess = SettingAccess.Always,
+    val effect: SettingEffect = SettingEffect.Live,
+) {
+    fun available(runtime: VmRuntime): Boolean = when (access) {
+        SettingAccess.Always -> true
+        SettingAccess.Running -> runtime.running && !runtime.recovery && !runtime.busy && !runtime.stopping
+        SettingAccess.Stopped -> !runtime.busy && !runtime.stopping &&
+            (runtime.state == "IDLE" || runtime.state == "ERROR")
+    }
+}
+
+/*
+ * 单选设置与独立操作共享可用性规则。运行时只在会话就绪后接收实时项，
+ * 重启项由下一次建会话读取，关机与崩溃都走同一释放入口。
+ */
+internal object VmSettingDispatcher {
+    val transfer = VmSettingPolicy(SettingAccess.Running)
+    val backup = VmSettingPolicy(SettingAccess.Stopped)
+    val networkAdb = VmSettingPolicy()
+    const val ADB_TITLE = "网络 ADB"
+    val policies = (GuestSettings.all.map { it.key to it.policy } + listOf(
+        "transfer" to transfer, "backup" to backup, "networkAdb" to networkAdb,
+    )).also { entries -> require(entries.distinctBy { it.first }.size == entries.size) }.toMap()
+
+    private class LiveBinding(
+        val key: String,
+        val start: ((Context, NativeGraphicsSession) -> Unit)? = null,
+        val stop: ((Context, NativeGraphicsSession) -> Unit)? = null,
+        val update: ((NativeGraphicsSession, VmDevice, Map<String, String>) -> Unit)? = null,
+    )
+
+    private val bindings = listOf(
+        LiveBinding(
+            key = "networkAdb",
+            start = { context, session ->
+                NetworkAdb.get(context).slot(session.device.id).attach(AdbSession(
+                    session, session.device, session.rom, session.isRecovery,
+                    { !session.isClosed && session.alive }, session::startNetworkAdbd,
+                ))
+            },
+            stop = { context, session -> NetworkAdb.get(context).detach(session.device.id, session) },
+        ),
+        LiveBinding(
+            key = GuestSettings.backgroundScreenOff.key,
+            update = { session, device, defaults ->
+                val raw = GuestSettings.selection(device, GuestSettings.backgroundScreenOff)
+                session.updateDisplayPower(GuestSettings.shouldScreenOff(raw, defaults))
+            },
+        ),
+    ).also { handlers ->
+        require(handlers.distinctBy { it.key }.size == handlers.size)
+        require(handlers.all { policies.getValue(it.key).effect == SettingEffect.Live })
+    }
+
+    private inline fun dispatch(session: NativeGraphicsSession, action: (LiveBinding) -> Unit) {
+        for (binding in bindings) {
+            try {
+                action(binding)
+            } catch (failure: Exception) {
+                android.util.Log.e("VmSettings", "${session.device.id} ${binding.key}", failure)
+            }
+        }
+    }
+
+    fun started(context: Context, session: NativeGraphicsSession) =
+        dispatch(session) { it.start?.invoke(context, session) }
+
+    fun closing(context: Context, session: NativeGraphicsSession) =
+        dispatch(session) { it.stop?.invoke(context, session) }
+
+    fun reconcile(session: NativeGraphicsSession, device: VmDevice, defaults: Map<String, String>) {
+        if (!session.isRecovery && !session.isClosed) dispatch(session) {
+            it.update?.invoke(session, device, defaults)
+        }
+    }
 }

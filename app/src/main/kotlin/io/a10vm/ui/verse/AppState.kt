@@ -595,6 +595,7 @@ class AppState(private val context: Context) {
     }
 
     internal fun setGuestSetting(id: String, setting: GuestSetting, token: String): Boolean {
+        if (!setting.policy.available(runtime(id))) return false
         val device = device(id) ?: registry.find(id) ?: return false
         val effective = setting.resolve(token, AppPreferences.get(context).guestDefaults.value)
         val host = DisplaySettings.hostDisplay(context)

@@ -181,9 +181,9 @@ class FullscreenActivity : ComponentActivity() {
             // 包名本身常常就叫 "Android 15"，再拼一次版本号会变成 "Android 15 · Android 15 · API 35"。
             rom?.let { spec ->
                 if (!spec.androidVersion.isBlank() && spec.androidVersion !in name) {
-                    append(" · Android ").append(spec.androidVersion)
+                    append("  Android ").append(spec.androidVersion)
                 }
-                append(" · API ").append(spec.apiLevel)
+                append("  API ").append(spec.apiLevel)
             }
         }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -239,6 +239,8 @@ class FullscreenActivity : ComponentActivity() {
                     }
                     BootHost(
                         useMiuix = theme.useMiuix,
+                        vmId = deviceId,
+                        changes = viewModel.state,
                         state = bootState,
                         onAction = viewModel::dispatch,
                     )
@@ -264,8 +266,27 @@ class FullscreenActivity : ComponentActivity() {
         }
     }
 
+    private var notificationDecision: Intent? = null
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        notificationDecision = intent
+        if (lifecycle.currentState == Lifecycle.State.RESUMED) applyGateDecision()
+    }
+
+    override fun onPostResume() {
+        super.onPostResume()
+        applyGateDecision()
+    }
+
+    private fun applyGateDecision() {
+        val incoming = notificationDecision ?: return
+        notificationDecision = null
+        val answer = me.kanadex.geometryos.prompts.VmPrompts.get(this).gateDecision(incoming, deviceId) ?: return
+        bootViewModel?.dispatch(io.a10vm.ui.boot.BootAction.RespondToGate(answer.first, answer.second))
+    }
+
     override fun onStop() {
-        bootViewModel?.cancelStart()
         if (deviceId.isNotEmpty()) vm.unbind()
         display?.connect(null)
         super.onStop()

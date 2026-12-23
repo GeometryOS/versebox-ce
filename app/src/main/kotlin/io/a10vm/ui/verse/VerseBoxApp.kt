@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import io.a10vm.ui.MainActivity
+import io.a10vm.ui.VmPromptHost
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.a10vm.ui.navigation.Material3MainPageWrapper
 import io.a10vm.ui.navigation.MiuixMainPageWrapper
@@ -67,6 +68,7 @@ fun VerseBoxApp(preferences: AppPreferences, state: AppState) {
                         Material3MainPageWrapper(theme)
                     }
                 }
+                VmPromptHost(theme.useMiuix)
             }
         }
     }

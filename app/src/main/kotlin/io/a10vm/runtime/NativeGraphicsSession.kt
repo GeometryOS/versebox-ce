@@ -140,7 +140,7 @@ class NativeGraphicsSession(
             if (recovery) {
                 val setting = GuestSettings.recovery
                 val token = setting.resolve(GuestSettings.selection(device, setting), AppPreferences.get(context).guestDefaults.value)
-                log.record("VERIFY", "Recovery · " + RecoveryImages.title(token))
+                log.record("VERIFY", "Recovery / " + RecoveryImages.title(token))
                 val image = RecoveryImages(File(context.filesDir, "recovery")) { context.assets.open(it) }.prepare(token)
                 log.record("RECOVERY", "image_sha256=" + image.digest + " entry=" + image.entry)
                 ensureNotCancelled()
@@ -245,6 +245,9 @@ class NativeGraphicsSession(
 
     fun installApks(apks: List<File>): String = checkNotNull(framework) { "请先启动 ${rom.name}" }.installApks(apks)
 
+    internal fun startNetworkAdbd(address: String, port: Int): Process =
+        checkNotNull(framework) { "客体会话已结束" }.startNetworkAdbd(address, port)
+
     fun refreshNetwork() = network.refresh()
 
     private var lastInputAttempt = 0L
@@ -328,6 +331,7 @@ class NativeGraphicsSession(
 
     override fun close() {
         closed = true
+        me.kanadex.geometryos.shared.vmsettings.VmSettingDispatcher.closing(context, this)
         val renderer = window
         val services = framework
         window = null

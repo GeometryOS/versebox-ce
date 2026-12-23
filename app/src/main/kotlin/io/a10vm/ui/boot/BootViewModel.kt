@@ -8,6 +8,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.flow.first
 import io.a10vm.runtime.VmDevices
 import io.a10vm.ui.BootLogText
 import me.kanadex.geometryos.boot.BootGateSequence
@@ -45,6 +48,7 @@ internal class BootViewModel(
     private val romLine: String,
     runtime: StateFlow<VmRuntime>,
     private val scope: CoroutineScope,
+    private val lifecycle: Lifecycle,
 ) {
     private val _state = MutableStateFlow(
         BootUiState(
@@ -108,18 +112,14 @@ internal class BootViewModel(
         _state.update { it.copy(fault = null, alert = null) }
         gateJob = scope.launch {
             try {
-                val result = sequence.run(
-                    binding = { withContext(Dispatchers.IO) { readBinding() } },
-                    entries = { ref -> withContext(Dispatchers.IO) { roms.versionEntries()[ref.id].orEmpty() } },
-                    inspect = { ref ->
-                        withContext(Dispatchers.IO) {
-                            if (readBinding() != ref) null else roms.rowFor(ref)?.let {
-                                BootGateSequence.Inspection(roms.gate(it), it.key, it.rowId)
-                            }
-                        }
-                    },
-                    ask = ::askGate,
-                )
+                var result = inspectBoot()
+                while (lifecycle.currentState != Lifecycle.State.RESUMED) {
+                    lifecycle.currentStateFlow.first { it == Lifecycle.State.RESUMED }
+                    if (result != BootGateSequence.Result.Start && result !is BootGateSequence.Result.Repair) break
+                    // 检查期间退到后台，返回后不能使用离开前的绑定启动或修复。
+                    result = inspectBoot()
+                }
+                if (lastRuntime?.let { it.busy || it.running || it.stopping } == true) return@launch
                 when (result) {
                     BootGateSequence.Result.NoInstance -> _state.update { it.copy(fault = BootFault.NoInstance) }
                     BootGateSequence.Result.Start -> startGuest()
@@ -138,9 +138,18 @@ internal class BootViewModel(
         RomRef(device.romId, RomSource.entries.firstOrNull { it.name == device.romSource }, device.romPayload)
     }
 
-    fun cancelStart() {
-        gateJob?.cancel()
-    }
+    private suspend fun inspectBoot() = sequence.run(
+        binding = { withContext(Dispatchers.IO) { readBinding() } },
+        entries = { ref -> withContext(Dispatchers.IO) { roms.versionEntries()[ref.id].orEmpty() } },
+        inspect = { ref ->
+            withContext(Dispatchers.IO) {
+                if (readBinding() != ref) null else roms.rowFor(ref)?.let {
+                    BootGateSequence.Inspection(roms.gate(it), it.key, it.rowId)
+                }
+            }
+        },
+        ask = ::askGate,
+    )
 
     private suspend fun askGate(gate: RomGate): Boolean {
         val response = kotlinx.coroutines.CompletableDeferred<Boolean>()
@@ -163,6 +172,7 @@ internal class BootViewModel(
      * 2. 正常进入：走干净的启动路径（上一轮异常以对话框摆出来）。
      */
     fun onEnterFromOutside() {
+        if (gateJob?.isActive == true) return
         val runtime = lastRuntime
         // 只要这台虚拟机**还有操作在飞**（正在启动 / 正在运行 / 正在关机），就绝不能当"新的一次启动"处理：
         // 那会把日志清空 —— 真机上就是"强行进入关机中的虚拟机，日志是空的"。
@@ -433,7 +443,8 @@ internal fun rememberBootViewModel(
 ): BootViewModel {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    return remember(context, vmId, vmName, romLine, runtime, scope, startGuest, navigate) {
-        BootViewModel(context, vmId, vmName, startGuest, navigate, romLine, runtime, scope)
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    return remember(context, vmId, vmName, romLine, runtime, scope, startGuest, navigate, lifecycle) {
+        BootViewModel(context, vmId, vmName, startGuest, navigate, romLine, runtime, scope, lifecycle)
     }
 }

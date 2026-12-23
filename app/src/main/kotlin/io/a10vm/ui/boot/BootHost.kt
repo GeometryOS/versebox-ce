@@ -6,7 +6,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import me.kanadex.geometryos.boot.BootGateSequence
-import androidx.compose.ui.Modifier
+import io.a10vm.ui.VmPromptHost
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
 
 /**
  * 第一屏的**唯一入口**：两个 UI 分支二选一，签名完全相同（`docs/ui-rework/09/05` §4）。
@@ -19,11 +21,18 @@ import androidx.compose.ui.Modifier
  * 2. 对话框与控制对话框的时序两分支各一份，但**状态与动作是同一套** [BootUiState] / [BootAction]。
  */
 @Composable
-fun BootHost(useMiuix: Boolean, state: BootUiState, onAction: (BootAction) -> Unit, modifier: Modifier = Modifier) {
+fun BootHost(
+    useMiuix: Boolean, state: BootUiState, onAction: (BootAction) -> Unit,
+    vmId: String = "", changes: StateFlow<BootUiState>? = null,
+) {
     if (state.showsFirstScreen) {
         if (useMiuix) MiuixBootScreen(state, onAction) else Material3BootScreen(state, onAction)
     }
     val resources = LocalContext.current.resources
-    val visible = remember(resources) { BootGateSequence(resources) }.visible(state)
-    if (useMiuix) MiuixBootDialogs(visible, onAction) else Material3BootDialogs(visible, onAction)
+    val order = remember(resources) { BootGateSequence(resources) }
+    val visible = order.visible(state)
+    val prompts = remember(changes, order) { changes?.map(order::visible) }
+    VmPromptHost(useMiuix, vmId, visible, prompts) {
+        if (useMiuix) MiuixBootDialogs(visible, onAction) else Material3BootDialogs(visible, onAction)
+    }
 }
