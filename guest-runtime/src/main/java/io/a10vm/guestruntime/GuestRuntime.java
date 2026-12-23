@@ -312,8 +312,8 @@ public final class GuestRuntime {
      * 顺序固定为 `prepare() → applyDisplayDensity() → startDesktop()`，
      * 所以每次启动都写一遍是幂等的、也是必须的。
      *
-     * <p>这个方法不区分 Android 9 / 10 / 15：三个运行时域用的是同一份 guest-runtime
-     * 代码与同一条属性播种链（docs/display-settings/04 §3）。
+     * <p>三个运行时域共用这条播种链。缺少 OMX 的 Android 15 软件编码配置
+     * 在同一次替换中补齐显示采集所需的输入面默认值。
      *
      * @param densityDpi 目标 DPI（Kotlin 侧已按 120..960 校验过，这里再挡一次）
      */
@@ -323,22 +323,33 @@ public final class GuestRuntime {
         File prop = new File(directory, "guest.prop");
         if (!prop.isFile()) throw new IllegalStateException("缺少 guest.prop：" + prop.getPath());
         List<String> lines = Files.readAllLines(prop.toPath(), StandardCharsets.UTF_8);
+        boolean localSurface = configureDisplayProperties(lines, densityDpi, new DesktopProfile(files.inputs()));
+        File staging = new File(directory, "guest.prop.display");
+        Files.write(staging.toPath(), lines, StandardCharsets.UTF_8);
+        Files.move(staging.toPath(), prop.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        startupLog.record("DISPLAY", "guest display " + densityDpi + "dpi (ro.sf.lcd_density)");
+        if (localSurface) startupLog.record("DISPLAY", "Codec2 local input surface (no media-omx)");
+    }
+
+    static boolean configureDisplayProperties(List<String> lines, int densityDpi, DesktopProfile profile) {
+        final String inputSurface = "debug.stagefright.c2inputsurface";
         boolean replaced = false;
+        boolean explicitSurface = false;
         for (int i = 0; i < lines.size(); ++i) {
             String line = lines.get(i);
             int separator = line.indexOf('=');
             if (separator <= 0) continue;
-            if (!line.substring(0, separator).trim().equals("ro.sf.lcd_density")) continue;
+            String key = line.substring(0, separator).trim();
+            if (inputSurface.equals(key)) explicitSurface = true;
+            if (!"ro.sf.lcd_density".equals(key)) continue;
             lines.set(i, "ro.sf.lcd_density=" + densityDpi);
             replaced = true;
         }
-        // 本镜像没有这一行时补一行（内置 ROM 与外部导入的 ROM 都可能有差异）。
         if (!replaced) lines.add("ro.sf.lcd_density=" + densityDpi);
-        File staging = new File(directory, "guest.prop.display");
-        Files.write(staging.toPath(), lines, StandardCharsets.UTF_8);
-        // 原子替换：绝不能出现半个文件——它会被 property-service 直接读。
-        Files.move(staging.toPath(), prop.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-        startupLog.record("DISPLAY", "guest display " + densityDpi + "dpi (ro.sf.lcd_density)");
+        if (explicitSurface || !profile.needsLocalCodecInputSurface()) return false;
+        // Codec2 服务不提供输入面时，-1 让 CCodec 使用进程内的 GraphicBufferSource。
+        lines.add(inputSurface + "=-1");
+        return true;
     }
 
     public FrameworkSession startFramework(String nonce) throws Exception {

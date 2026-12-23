@@ -62,9 +62,15 @@ def verify(apk: Path) -> None:
         required = {MANIFEST, "assets/kanadex-rom/index.json", LIB + RENDERER,
                     LIB + ALIAS, LIB + "libversebox_kanadex_logo.so",
                     LIB + "liba9vm-source-linker.so"}
+        daemons = {LIB + f"libverse-adbd-{api}.so" for api in (28, 29, 35)}
+        required.update(daemons)
         missing = sorted(required - unique)
         if missing:
             raise ValueError("missing required members: " + ", ".join(missing))
+        for name in sorted(daemons):
+            header = archive.read(name)[:20]
+            if header[:7] != b"\x7fELF\x02\x01\x01" or header[16:20] != b"\x03\x00\xb7\x00":
+                raise ValueError(f"{name} must be an AArch64 PIE")
         verify_recovery(archive)
         a9_linker = archive.read(LIB + "liba9vm-source-linker.so")
         if len(a9_linker) < 20 or a9_linker[:7] != b"\x7fELF\x02\x01\x01" or a9_linker[18:20] != b"\xb7\x00":

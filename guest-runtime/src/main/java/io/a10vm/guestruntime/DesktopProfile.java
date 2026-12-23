@@ -98,6 +98,23 @@ final class DesktopProfile {
     boolean keystore() { return flag("keystore", true); }
     boolean audio() { return flag("audio", true); }
     boolean media() { return flag("media", true); }
+
+    // media() 启动完整服务组，含 media-omx。精简镜像则逐项声明服务。
+    boolean needsLocalCodecInputSurface() {
+        if (inputs.optInt("frameworkSdk") != 35 || media()) return false;
+        JSONArray declared = services();
+        boolean codec = false;
+        for (int i = 0; i < declared.length(); ++i) {
+            JSONObject service = declared.optJSONObject(i);
+            if (service == null) continue;
+            String role = service.optString("role");
+            String logical = service.optString("logical");
+            if ("media-omx".equals(role) || "media-omx".equals(logical)) return false;
+            if ("media-codec".equals(role) && "media-codec".equals(logical)) codec = true;
+        }
+        return codec;
+    }
+
     boolean installer() { return flag("installer", true); }
     /**
      * Skip installd's dex2oat child.  API 28's Redroid image has only a 32-bit

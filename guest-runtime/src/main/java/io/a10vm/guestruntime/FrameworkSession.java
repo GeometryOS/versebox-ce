@@ -584,6 +584,30 @@ public final class FrameworkSession implements AutoCloseable {
     }
 
     /** 首帧出现后或系统就绪后补启动触摸通道；幂等，失败可重试。 */
+    /*
+     * Each daemon runs under this session's linker, root, property area and Binder broker.
+     * Its standard streams belong to the supervisor. A debugger failure is local to that listener.
+     */
+    public Process startNetworkAdbd(String address, int port) throws Exception {
+        if (desktopEnvironment == null || !isAlive()) throw new IllegalStateException("客体会话已结束");
+        int api = files.frameworkSdk();
+        File binary = new File(files.nativeDirectory, "libverse-adbd-" + api + ".so");
+        if (!binary.isFile()) throw new IllegalStateException("缺少适用于 API " + api + " 的 adbd");
+        ProcessBuilder builder = new ProcessBuilder(files.nativeFile("ld-android.so").getPath(),
+                binary.getPath(), address, Integer.toString(port));
+        builder.directory(new File(directory, "rootfs"));
+        builder.redirectError(ProcessBuilder.Redirect.appendTo(new File(directory, "framework-adbd.log")));
+        Map<String, String> env = builder.environment();
+        env.clear();
+        env.putAll(desktopEnvironment);
+        env.remove("CLASSPATH");
+        env.put("A10VM_GUEST_UID", "2000");
+        env.put("A10VM_GUEST_GID", "2000");
+        env.put("PATH", "/system/bin:/system/xbin:/vendor/bin");
+        env.put("TMPDIR", "/data/local/tmp");
+        return builder.start();
+    }
+
     public boolean ensureInput() {
         if (inputStarted) return true;
         if (desktopEnvironment == null || inputSocket == null) return false;

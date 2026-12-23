@@ -2,6 +2,22 @@ import java.io.File
 
 plugins { id("com.android.library") }
 
+val adbOutput = layout.buildDirectory.dir("network-adb/jniLibs")
+val adbNdk = androidComponents.sdkComponents.sdkDirectory.map { it.dir("ndk/29.0.14206865") }
+val buildNetworkAdbd by tasks.registering(Exec::class) {
+    inputs.dir("adb")
+    inputs.property("ndk", adbNdk.map { it.asFile.name })
+    outputs.dir(adbOutput)
+    val python = providers.environmentVariable("VERSEBOX_PYTHON").orElse(
+        if (System.getProperty("os.name").startsWith("Windows")) "python" else "python3"
+    )
+    commandLine(python.get(), "-B", "adb/build.py", adbNdk.get().asFile, adbOutput.get().asFile)
+}
+
+tasks.configureEach {
+    if (name.matches(Regex("merge.*(JniLibFolders|NativeLibs)"))) dependsOn(buildNetworkAdbd)
+}
+
 // 本模块只保留共享运行时与 Java 运行层。客体 .so 与 ROM payload 由 :app:stageRomAssets
 // 从配置的 ROM 包 staging 到 build/rom-dist，模块自己不再持有任何客体产物路径。
 //
@@ -64,10 +80,8 @@ if (keepLegacyPayload) {
 
 androidComponents {
     onVariants { variant ->
-        // **本模块不再注入 jniLibs**：APK 的 lib/ 由 rom-embed 配置里的
-        // apk-resident-libs-*.tar 提供（:app:stageRomAssets → build/rom-dist/apk-libs）。
-        // 两边同时注入同名 .so 会在 AGP 合并阶段直接失败，而"哪几个 so 进 lib/"
-        // 只允许有一个来源（docs/rom-release/01-入库配置/02-构建链产物.md §4）。
+        // 这里只打包宿主构建的 adbd。各 ROM 的 resident 库仍由 stageRomAssets 独占。
+        variant.sources.jniLibs?.addStaticSourceDirectory(adbOutput.get().asFile.absolutePath)
         if (keepLegacyPayload && legacyRoot != null) {
             variant.sources.assets?.addStaticSourceDirectory(legacyRoot.resolve("assets").absolutePath)
         }
