@@ -6,6 +6,7 @@ import android.content.Context
 import android.util.Log
 import io.a10vm.ui.settings.AppPreferences
 import me.kanadex.geometryos.audit.AuditEngine
+import me.kanadex.geometryos.prompts.VmPrompts
 import me.kanadex.geometryos.audit.DefaultAuditEngine
 import me.kanadex.geometryos.audit.DeviceLayout
 import me.kanadex.geometryos.audit.LogBufferCapacity
@@ -78,6 +79,17 @@ object AuditBootstrap {
         runCatching {
             components(context).sink.emit(AuditEvent(System.currentTimeMillis(), kind, fields))
         }
+        val title = when (kind) {
+            "network_adb_auto_connect" -> "网络 ADB 已连接"
+            "network_adb_exit" -> "网络 ADB 意外停止"
+            else -> return
+        }
+        val id = fields["vmId"] as? String ?: return
+        val name = fields["vmName"] as? String ?: return
+        val message = fields["detail"] as? String ?: return
+        runCatching {
+            VmPrompts.get(context).audit(id, name, kind, title, message, fields["recordId"] as? Long)
+        }.onFailure { android.util.Log.w("Audit", "无法投递审计通知", it) }
     }
 
     /**

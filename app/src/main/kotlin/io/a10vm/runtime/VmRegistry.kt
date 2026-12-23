@@ -1,5 +1,9 @@
 package io.a10vm.runtime
 
+import me.kanadex.geometryos.network.AdbConfig
+import me.kanadex.geometryos.network.AdbComputer
+import me.kanadex.geometryos.network.AdbPermission
+
 import android.content.ContentValues
 import android.content.Context
 import android.database.Cursor
@@ -57,7 +61,20 @@ class VmRegistry private constructor(context: Context) {
          * v7：`guest_mappings`——每台虚拟机自己的路径映射规则。独立成表而不是塞进
          *     `guest_settings`：规则有固定的十条上限与顺序，按行查询比反复解析 JSON 更稳。
          */
-        private const val DB_VERSION = 7
+        private const val DB_VERSION = 10
+        private const val ADB_KEYS = "network_adb_keys"
+        private const val CREATE_ADB_KEYS = """CREATE TABLE IF NOT EXISTS network_adb_keys (
+            vm_id TEXT NOT NULL REFERENCES vm_instance(id) ON DELETE CASCADE,
+            fingerprint TEXT NOT NULL, public_key TEXT NOT NULL,
+            PRIMARY KEY(vm_id, fingerprint)
+        )"""
+        private const val ADB = "network_adb"
+        private const val CREATE_ADB = """CREATE TABLE IF NOT EXISTS network_adb (
+            vm_id TEXT PRIMARY KEY NOT NULL REFERENCES vm_instance(id) ON DELETE CASCADE,
+            enabled INTEGER NOT NULL, automatic INTEGER NOT NULL, lan INTEGER NOT NULL,
+            port INTEGER UNIQUE CHECK(port BETWEEN 1024 AND 65535),
+            last_port INTEGER CHECK(last_port BETWEEN 1024 AND 65535)
+        )"""
         private const val TABLE = "vm_instance"
         private const val META = "schema_meta"
         private const val MAPPINGS = "guest_mappings"
@@ -145,9 +162,25 @@ class VmRegistry private constructor(context: Context) {
             db.execSQL("CREATE TABLE IF NOT EXISTS $META (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)")
             db.execSQL(mappingTable())
             db.execSQL(mappingIndex())
+            db.execSQL(CREATE_ADB)
+            db.execSQL(CREATE_ADB_KEYS)
+            addComputerColumns(db)
+        }
+
+        private fun addComputerColumns(db: SQLiteDatabase) {
+            // v9 的每一行都由用户明确勾选了始终允许。新记录必须显式传入授权策略。
+            db.execSQL("ALTER TABLE $ADB_KEYS ADD COLUMN permission TEXT NOT NULL DEFAULT 'ASK'")
+            db.execSQL("UPDATE $ADB_KEYS SET permission='ALWAYS'")
+            db.execSQL("ALTER TABLE $ADB_KEYS ADD COLUMN host TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE $ADB_KEYS ADD COLUMN alias TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE $ADB_KEYS ADD COLUMN address TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE $ADB_KEYS ADD COLUMN last_connected INTEGER NOT NULL DEFAULT 0")
         }
 
         override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+            if (oldVersion < 8) db.execSQL(CREATE_ADB)
+            if (oldVersion < 9) db.execSQL(CREATE_ADB_KEYS)
+            if (oldVersion < 10) addComputerColumns(db)
             // v1 是初始版本。以后加列走 ALTER TABLE，禁止 DROP（数据不可再生）。
             Log.i(TAG, "数据库升级：$oldVersion → $newVersion")
             if (oldVersion < 7) {
@@ -341,6 +374,99 @@ class VmRegistry private constructor(context: Context) {
         val rows = db().update(TABLE, values, "id=? AND session_started_at>0 AND session_ended_at=0", arrayOf(id))
         if (rows > 0) bumpRevision()
         rows > 0
+    }
+
+    internal fun adbComputers(id: String): List<AdbComputer> = writeLock.withLock {
+        db().query(ADB_KEYS, arrayOf("fingerprint", "public_key", "permission", "host",
+            "alias", "address", "last_connected"), "vm_id=?", arrayOf(id),
+            null, null, "rowid").use { rows ->
+            buildList {
+                while (rows.moveToNext()) add(AdbComputer(rows.getString(0), rows.getString(1),
+                    AdbPermission.valueOf(rows.getString(2)), rows.getString(3), rows.getString(4),
+                    rows.getString(5), rows.getLong(6)))
+            }
+        }
+    }
+
+    internal fun adbKeys(id: String) = adbComputers(id).filter { it.permission == AdbPermission.ALWAYS }
+        .associate { it.fingerprint to it.key }
+
+    internal fun setAdbKey(id: String, fingerprint: String, publicKey: String?) = writeLock.withLock {
+        val saved = adbComputers(id).firstOrNull { it.fingerprint == fingerprint }
+        saveAdbComputer(id, fingerprint, publicKey?.let {
+            (saved ?: AdbComputer(fingerprint, it, AdbPermission.ASK)).copy(key = it, permission = AdbPermission.ALWAYS)
+        })
+    }
+
+    internal fun saveAdbComputer(id: String, fingerprint: String, value: AdbComputer?) = writeLock.withLock {
+        val database = db()
+        database.beginTransaction()
+        try {
+            if (value == null) {
+                database.delete(ADB_KEYS, "vm_id=? AND fingerprint=?", arrayOf(id, fingerprint))
+            } else {
+                require(fingerprint == value.fingerprint)
+                if (value.permission == AdbPermission.ALWAYS) {
+                    check(adbKeys(id).keys.count { it != fingerprint } < 32) { "已授权 32 台计算机，请先撤销其他授权" }
+                }
+                val values = ContentValues().apply {
+                    put("vm_id", id)
+                    put("fingerprint", fingerprint)
+                    put("public_key", value.key)
+                    put("permission", value.permission.name)
+                    put("host", value.host)
+                    put("alias", value.alias)
+                    put("address", value.address)
+                    put("last_connected", value.lastConnected)
+                }
+                if (database.update(ADB_KEYS, values, "vm_id=? AND fingerprint=?", arrayOf(id, fingerprint)) == 0)
+                    database.insertOrThrow(ADB_KEYS, null, values)
+            }
+            database.setTransactionSuccessful()
+        } finally {
+            database.endTransaction()
+        }
+    }
+
+    internal fun adbConfig(id: String): AdbConfig = writeLock.withLock {
+        ensureMigratedLocked()
+        db().query(ADB, arrayOf("enabled", "automatic", "lan", "port", "last_port"),
+            "vm_id=?", arrayOf(id), null, null, null).use { row ->
+            if (!row.moveToFirst()) AdbConfig() else AdbConfig(
+                row.getInt(0) != 0, row.getInt(1) != 0, row.getInt(2) != 0,
+                row.getInt(3).takeIf { it > 0 }, row.getInt(4).takeIf { it > 0 },
+            )
+        }
+    }
+
+    internal fun reservedAdbPorts(except: String): Set<Int> = writeLock.withLock {
+        ensureMigratedLocked()
+        db().query(ADB, arrayOf("port"), "vm_id<>? AND port IS NOT NULL", arrayOf(except),
+            null, null, null).use { rows -> buildSet { while (rows.moveToNext()) add(rows.getInt(0)) } }
+    }
+
+    internal fun saveAdbConfig(id: String, config: AdbConfig) = writeLock.withLock {
+        ensureMigratedLocked()
+        val database = db()
+        database.beginTransaction()
+        try {
+            val values = ContentValues().apply {
+                put("vm_id", id)
+                put("enabled", config.enabled)
+                put("automatic", config.automatic)
+                put("lan", config.lan)
+                put("port", config.port)
+                put("last_port", config.lastPort)
+            }
+            // REPLACE 会在端口冲突时删除另一台实例的整行
+            if (database.update(ADB, values, "vm_id=?", arrayOf(id)) == 0) {
+                database.insertOrThrow(ADB, null, values)
+            }
+            check(adbConfig(id) == config)
+            database.setTransactionSuccessful()
+        } finally {
+            database.endTransaction()
+        }
     }
 
     fun taskWindow(id: String): Pair<Long, Long?>? = writeLock.withLock {

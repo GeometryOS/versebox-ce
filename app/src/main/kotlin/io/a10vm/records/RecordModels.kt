@@ -76,6 +76,7 @@ enum class RecordKind(val label: String) {
     PATH_MAPPING("路径映射"),
     RECOVERY("启动 Recovery"),
     RECOVERY_IMPORT("导入 Recovery"),
+    NETWORK_ADB("网络 ADB"),
 }
 
 enum class RecordStatus(val label: String) {

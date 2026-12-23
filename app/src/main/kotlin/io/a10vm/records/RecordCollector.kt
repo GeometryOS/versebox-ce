@@ -200,6 +200,7 @@ object RecordCollector {
         startedAt: Long = System.currentTimeMillis(),
         operationEvents: List<String> = emptyList(),
         failure: Throwable? = null,
+        onRecorded: ((Long) -> Unit)? = null,
     ) {
         if (!enabled(context)) return
         runCatching {
@@ -231,6 +232,7 @@ object RecordCollector {
                     archiveMetaOperation(context.applicationContext, id, vmId, kind, status, startedAt, detail, operationEvents, failure)
                 }
                 pendingMetaArchives.getOrPut(vmId) { java.util.concurrent.ConcurrentLinkedQueue() }.add(job)
+                onRecorded?.invoke(id)
             }
             Log.i(TAG, "RECORD_META id=$id vm=$vmId kind=$kind status=$status")
         }.onFailure { Log.w(TAG, "RECORD_META 失败：${it.message}") }

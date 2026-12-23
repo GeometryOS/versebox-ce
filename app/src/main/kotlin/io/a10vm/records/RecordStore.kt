@@ -195,6 +195,14 @@ class RecordStore private constructor(context: Context) {
         }
     }
 
+    internal fun runningCount(vmId: String): Int = lock.withLock {
+        db().rawQuery("SELECT COUNT(*) FROM $TABLE WHERE vm_id=? AND status=?",
+            arrayOf(vmId, RecordStatus.RUNNING.name)).use {
+            it.moveToFirst()
+            it.getInt(0)
+        }
+    }
+
     fun query(filter: RecordFilter = RecordFilter()): List<VmRecord> = lock.withLock {
         val where = mutableListOf<String>()
         val args = mutableListOf<String>()
@@ -202,7 +210,10 @@ class RecordStore private constructor(context: Context) {
         filter.kind?.let { where += "kind=?"; args += it.name }
         filter.status?.let { where += "status=?"; args += it.name }
         filter.from?.let { where += "started_at>=?"; args += it.toString() }
-        filter.to?.let { where += "started_at<=?"; args += it.toString() }
+        filter.to?.let {
+            where += if (filter.includeAdbAfterStop) "(started_at<=? OR kind='NETWORK_ADB')" else "started_at<=?"
+            args += it.toString()
+        }
         filter.search?.takeIf { it.isNotBlank() }?.let {
             where += "(vm_name LIKE ? OR rom_name LIKE ? OR failure LIKE ? OR summary LIKE ?)"
             repeat(4) { args += "%$it%" }
@@ -470,6 +481,7 @@ data class RecordFilter(
     val to: Long? = null,
     val search: String? = null,
     val limit: Int = 300,
+    val includeAdbAfterStop: Boolean = false,
 ) {
     val isActive: Boolean get() = vmId != null || kind != null || status != null || from != null || to != null || !search.isNullOrBlank()
 }

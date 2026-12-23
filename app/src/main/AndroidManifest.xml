@@ -87,6 +87,9 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
+        <receiver
+            android:name="me.kanadex.geometryos.prompts.PromptReceiver"
+            android:exported="false" />
         <service
             android:name="io.a10vm.runtime.VmService"
             android:exported="false"

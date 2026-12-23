@@ -43,7 +43,9 @@ class RomGate internal constructor(
     val message: String,
     val confirmText: String,
     val dismissText: String? = null,
-)
+) {
+    internal val token = java.util.UUID.randomUUID().toString()
+}
 
 /**
  * B 类「虚拟机运行异常」弹窗的全部文案（`docs/ui-rework/09/03` §3）。
@@ -112,6 +114,8 @@ data class BootUiState(
      * - 正在关闭 → 占屏并显示「正在关机」（这是用户主动发起的转移，不是异常）。
      */
     val showsFirstScreen: Boolean get() = !hadFirstFrame || stopping
+
+    val hasDialog get() = romGate != null || fault != null || alert != null || message != null || busy
 }
 
 /** 第一屏能发生的全部动作。页面只发它，业务一律在状态层/数据层。 */
