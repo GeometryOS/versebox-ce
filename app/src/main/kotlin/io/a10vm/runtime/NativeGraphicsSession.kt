@@ -12,6 +12,8 @@ import io.a10vm.ui.settings.AppPreferences
 import io.a10vm.guestruntime.GuestRuntime
 import io.a10vm.guestruntime.FrameworkSession
 import io.a10vm.guestruntime.HostNetworkBridge
+import me.kanadex.geometryos.privacy.InstancePrivacy
+import me.kanadex.geometryos.privacy.PrivacyChannel
 import io.a10vm.guestruntime.HostAudioBridge
 import io.a10vm.guestruntime.HostSensorBridge
 import io.a10vm.guestruntime.HostVibratorBridge
@@ -79,6 +81,7 @@ class NativeGraphicsSession(
     private val nonce = UUID.randomUUID().toString()
     private val network = HostNetworkBridge(context, stateRoot)
     private val audio = HostAudioBridge(context, stateRoot)
+    private val privacyChannel = PrivacyChannel(context, device.id, runtimeRoot, runtime.startupLog())
     private val sensors = HostSensorBridge(context, stateRoot)
     private val vibrator = HostVibratorBridge(context, stateRoot)
     private val battery = HostBatteryBridge(context, stateRoot)
@@ -169,7 +172,8 @@ class NativeGraphicsSession(
             prepareMappings().takeIf { it.isNotBlank() }?.let { log.record("MAPPING", it) }
             // prepare() 会把 guest.prop 按清单 sha256 复原，所以密度必须在它之后写：
             // prepare() → 显示密度 → startDesktop()，顺序是固定的（docs/display-settings/04 §3）。
-            runtime.applyDisplayDensity(display.densityDpi)
+            runtime.applyDisplayDensity(display.densityDpi, device.privacy.identity(device.name, device.id))
+            device.privacy.prepareAndroidId(runtimeRoot)
             log.record("DISPLAY", display.summary)
             // prepare 是最长的一段（首次装 rootfs）：它一回来就先看一次取消，
             // 免得用户在"正在准备系统文件"期间点的停止要等到 GPU/框架阶段才生效。
@@ -184,12 +188,14 @@ class NativeGraphicsSession(
             ensureNotCancelled()
             startHostDevices()
             log.record("DEVICES", "Host device bridges ready")
+            device.privacy.prepareRenderer(directory)
             ensureNotCancelled()
             val renderer = NativeWindow(directory, display.width, display.height, display.densityDpi).also { window = it }
             await("宿主 GPU 初始化", GPU_READY_MILLIS) { renderer.metrics()[0] != 0L }
             log.record("GPU", "Host renderer ready; starting Android services")
             ensureNotCancelled()
             framework = runtime.startDesktop(nonce, File(directory, "gpu.sock"), File(directory, "desktop-input.sock"))
+            updatePrivacy()
             // 统一机制（A9/A10/A15 同一套）：
             //   · 框架一起来就交画面（首帧由渲染器自然接上，不再同步等、不再因为等不到就判死）；
             //   · 触摸走**独立重试循环**，不再依赖"RUNNING 时顺带重试"——
@@ -210,7 +216,7 @@ class NativeGraphicsSession(
         check(!alive) { "请先停止当前运行，再检查桌面启动" }
         inspect()
         runtime.prepare()
-        runtime.applyDisplayDensity(display.densityDpi)
+        runtime.applyDisplayDensity(display.densityDpi, device.privacy.identity(device.name, device.id))
         try {
             sharedMemory.start()
             startHostDevices()
@@ -220,7 +226,26 @@ class NativeGraphicsSession(
         } finally { close() }
     }
 
+    private var appliedPrivacy: InstancePrivacy? = null
+
+    @Synchronized
+    internal fun updatePrivacy(next: InstancePrivacy? = null): InstancePrivacy {
+        if (closed || isRecovery) return InstancePrivacy()
+        if (next != null && next == appliedPrivacy) return next
+        // 调度器队列中可能仍有旧记录，不能用它重新放行已关闭的设备
+        val current = VmRegistry.get(context).privacy(device.id)
+        if (next != null && current == appliedPrivacy) return current
+        audio.applyPrivacy(current)
+        camera.applyPrivacy(current)
+        sensors.applyPrivacy(current)
+        network.applyPrivacy(current)
+        framework?.let { privacyChannel.update(it, current) }
+        appliedPrivacy = current
+        return current
+    }
+
     private fun startHostDevices() {
+        updatePrivacy()
         network.start()
         audio.start()
         sensors.start()
@@ -338,6 +363,7 @@ class NativeGraphicsSession(
         framework = null
         try {
             renderer?.requestExit()
+            privacyChannel.close()
             services?.close()
         } catch (interrupted: InterruptedException) {
             Thread.currentThread().interrupt()

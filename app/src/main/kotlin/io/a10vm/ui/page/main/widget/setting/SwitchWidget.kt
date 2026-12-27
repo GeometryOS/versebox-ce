@@ -48,6 +48,8 @@ fun SwitchWidget(
     onClick: (() -> Unit)? = null,
     trailingDivider: Boolean = false,
     checked: Boolean,
+    titleBadge: (@Composable () -> Unit)? = null,
+    animateDescription: Boolean = false,
     onCheckedChange: (Boolean) -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
@@ -89,6 +91,8 @@ fun SwitchWidget(
         icon = icon,
         iconPlaceholder = iconPlaceholder,
         title = title,
+        titleBadge = titleBadge,
+        animateDescription = animateDescription,
         enabled = enabled,
         isError = isError,
         onTrailingClick = if (separateClickAreas) null else trailingClickAction,

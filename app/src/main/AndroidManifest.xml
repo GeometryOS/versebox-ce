@@ -37,6 +37,8 @@
     -->
     <uses-sdk tools:overrideLibrary="top.yukonga.miuix.kmp.blur" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <uses-permission android:name="android.permission.VIBRATE" />
@@ -93,7 +95,7 @@
         <service
             android:name="io.a10vm.runtime.VmService"
             android:exported="false"
-            android:foregroundServiceType="specialUse|microphone|camera">
+            android:foregroundServiceType="specialUse|microphone|camera|location">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="User-started native Android guest graphics and touch session" />

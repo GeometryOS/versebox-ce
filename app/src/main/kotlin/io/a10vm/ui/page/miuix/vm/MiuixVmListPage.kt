@@ -466,6 +466,7 @@ internal fun MiuixNameDialog(
     title: String, label: String, value: String, error: String?,
     onValueChange: (String) -> Unit, onDismiss: () -> Unit, onConfirm: () -> Unit,
     enabled: Boolean = true,
+    trailingIcon: (@Composable () -> Unit)? = null,
 ) {
     WindowDialog(
         show = true,
@@ -478,6 +479,7 @@ internal fun MiuixNameDialog(
                     onValueChange = onValueChange,
                     enabled = enabled,
                     label = label,
+                    trailingIcon = trailingIcon,
                     useLabelAsPlaceholder = true,
                     singleLine = true,
                 )

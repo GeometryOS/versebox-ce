@@ -303,6 +303,11 @@ fun VerseBoxNavContainer(uiState: ThemeState, mainContent: @Composable () -> Uni
                     }
                 }
             }
+            entry<Route.VmPrivacy>(swipeDismiss = swipeBackDirection) { key ->
+                VerseBoxNavEntry(interceptPredictiveBack, onBack) {
+                    me.kanadex.geometryos.ui.privacy.PrivacyPage(key.id, key.section, uiState.useMiuix, useBlur)
+                }
+            }
             entry<Route.NetworkAdb>(swipeDismiss = swipeBackDirection) { key ->
                 VerseBoxNavEntry(interceptPredictiveBack, onBack) {
                     io.a10vm.ui.page.NetworkAdbPage(key.id, uiState.useMiuix, useBlur)

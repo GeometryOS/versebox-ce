@@ -43,8 +43,17 @@ class RomGate internal constructor(
     val message: String,
     val confirmText: String,
     val dismissText: String? = null,
+    val permissions: Map<me.kanadex.geometryos.privacy.Capability, me.kanadex.geometryos.privacy.HostGrant> = emptyMap(),
 ) {
     internal val token = java.util.UUID.randomUUID().toString()
+}
+
+internal enum class PermissionChoice {
+    AUTHORIZE, IGNORE, SKIP;
+
+    fun response(gate: RomGate, confirm: Boolean) = BootAction.RespondToGate(
+        gate, confirmed = confirm && this == AUTHORIZE, ignore = confirm && this == IGNORE,
+    )
 }
 
 /**
@@ -96,6 +105,7 @@ data class BootUiState(
     val fault: BootFault? = null,
     /** ROM 闸门的弹窗（没选版本 / 版本不在 / 有更新版本）；null = 没有要说的。 */
     val romGate: RomGate? = null,
+    val awaitingPermissions: Boolean = false,
     val alert: BootAlert? = null,
     /** 本次操作在记录中心的行号；「查看这次运行的记录」用它定位。 */
     val recordId: Long? = null,
@@ -115,7 +125,7 @@ data class BootUiState(
      */
     val showsFirstScreen: Boolean get() = !hadFirstFrame || stopping
 
-    val hasDialog get() = romGate != null || fault != null || alert != null || message != null || busy
+    val hasDialog get() = awaitingPermissions || romGate != null || fault != null || alert != null || message != null || busy
 }
 
 /** 第一屏能发生的全部动作。页面只发它，业务一律在状态层/数据层。 */
@@ -137,7 +147,9 @@ sealed interface BootAction {
     /** 关掉 C 类对话框，停在第一屏继续观察。 */
     data object DismissFault : BootAction
 
-    data class RespondToGate(val gate: RomGate, val confirmed: Boolean) : BootAction
+    data class RespondToGate(
+        val gate: RomGate, val confirmed: Boolean, val ignore: Boolean = false, internal val recheck: Boolean = false,
+    ) : BootAction
 
     /** 关掉 B 类弹窗（保留最后一帧，不重启、不停实例）。 */
     data object DismissAlert : BootAction

@@ -32,6 +32,7 @@ runs:
           done
         fi
         "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --install "build-tools;35.0.0" "ndk;29.0.14206865" >/dev/null
+        test -r "$ANDROID_HOME/build-tools/35.0.0/lib/d8.jar"
         ls "$ANDROID_HOME/platforms" | grep -q "^android-$SDK" || {
           echo "安装后仍缺少 platforms;android-$SDK" >&2; ls "$ANDROID_HOME/platforms" >&2; exit 1;
         }

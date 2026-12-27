@@ -2,6 +2,33 @@ import java.io.File
 
 plugins { id("com.android.library") }
 
+// 独立的客体进程只依赖平台 API，不把宿主库或其他版本的框架加入客体类路径
+val bridgePlatform = androidComponents.sdkComponents.bootClasspath
+val bridgeCompiler = androidComponents.sdkComponents.sdkDirectory.map { it.file("build-tools/35.0.0/lib/d8.jar") }
+val bridgeClasses = tasks.register<JavaCompile>("compilePrivacyBridge") {
+    source(fileTree("bridge") { include("**/*.java") })
+    classpath = files(bridgePlatform)
+    destinationDirectory.set(layout.buildDirectory.dir("privacy/classes"))
+    options.encoding = "UTF-8"
+    options.release.set(8)
+}
+val bridgeAssets = layout.buildDirectory.dir("privacy/assets")
+val buildPrivacyBridge = tasks.register<JavaExec>("buildPrivacyBridge") {
+    dependsOn(bridgeClasses)
+    val classes = bridgeClasses.flatMap { it.destinationDirectory }.get().asFileTree.matching { include("**/*.class") }
+    val target = bridgeAssets.get().file("versebox-privacy.jar").asFile
+    inputs.files(classes, bridgePlatform)
+    outputs.file(target)
+    classpath = files(bridgeCompiler)
+    mainClass.set("com.android.tools.r8.D8")
+    val platform = bridgePlatform.get().first { it.asFile.name == "android.jar" }.asFile
+    doFirst {
+        target.parentFile.mkdirs()
+        args("--min-api", "28", "--lib", platform.absolutePath, "--output", target.absolutePath)
+        args(classes.files.map { it.absolutePath }.sorted())
+    }
+}
+
 val adbOutput = layout.buildDirectory.dir("network-adb/jniLibs")
 val adbNdk = androidComponents.sdkComponents.sdkDirectory.map { it.dir("ndk/29.0.14206865") }
 val buildNetworkAdbd by tasks.registering(Exec::class) {
@@ -15,6 +42,7 @@ val buildNetworkAdbd by tasks.registering(Exec::class) {
 }
 
 tasks.configureEach {
+    if (name.matches(Regex("merge.*Assets|package.*Assets"))) dependsOn(buildPrivacyBridge)
     if (name.matches(Regex("merge.*(JniLibFolders|NativeLibs)"))) dependsOn(buildNetworkAdbd)
 }
 
@@ -80,6 +108,10 @@ if (keepLegacyPayload) {
 
 androidComponents {
     onVariants { variant ->
+        // 只在单元测试中引入同一份桥接源码，宿主生产代码不链接客体类。
+        variant.hostTests[com.android.build.api.variant.HostTestBuilder.UNIT_TEST_TYPE]
+            ?.sources?.java?.addStaticSourceDirectory("bridge")
+        variant.sources.assets?.addStaticSourceDirectory(bridgeAssets.get().asFile.absolutePath)
         // 这里只打包宿主构建的 adbd。各 ROM 的 resident 库仍由 stageRomAssets 独占。
         variant.sources.jniLibs?.addStaticSourceDirectory(adbOutput.get().asFile.absolutePath)
         if (keepLegacyPayload && legacyRoot != null) {

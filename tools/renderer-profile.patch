@@ -1,0 +1,91 @@
+diff --git a/third_party/graphics/container/desktop/DesktopDecoder.cpp b/third_party/graphics/container/desktop/DesktopDecoder.cpp
+index 3ff8bb5..b0b7b19 100644
+--- a/third_party/graphics/container/desktop/DesktopDecoder.cpp
++++ b/third_party/graphics/container/desktop/DesktopDecoder.cpp
+@@ -32,5 +32,6 @@ const EGLint configAttributes[] = {EGL_BUFFER_SIZE, EGL_ALPHA_SIZE, EGL_BLUE_SIZ
+ }
+ 
+-DesktopDecoder::DesktopDecoder(GpuBackend& backend) : backend_(backend) {
++DesktopDecoder::DesktopDecoder(GpuBackend& backend, const std::string& renderer)
++    : backend_(backend), renderer_(renderer) {
+     checksum_.setVersion(1);
+     current_ = this;
+@@ -135,4 +136,14 @@ void DesktopDecoder::initializeRC() {
+     };
+     rc_.rcGetGLString = [](EGLenum name, void* output, EGLint bytes) -> EGLint {
++        const auto& model = current_->renderer_;
++        if (!model.empty()) {
++            if (name == GL_RENDERER) return copyString(model.c_str(), output, bytes);
++            if (name == GL_VENDOR) {
++                const char* vendor = model.rfind("Mali-", 0) == 0 ? "ARM" :
++                        model.rfind("PowerVR ", 0) == 0 ? "Imagination Technologies" :
++                        model.rfind("Tegra ", 0) == 0 ? "Nvidia" : "Qualcomm";
++                return copyString(vendor, output, bytes);
++            }
++        }
+         if (name == GL_VERSION) return copyString("OpenGL ES 2.0 A10VM", output, bytes);
+         if (name == GL_SHADING_LANGUAGE_VERSION) return copyString("OpenGL ES GLSL ES 1.00 A10VM", output, bytes);
+diff --git a/third_party/graphics/container/desktop/DesktopDecoder.h b/third_party/graphics/container/desktop/DesktopDecoder.h
+index 1882042..698b3dc 100644
+--- a/third_party/graphics/container/desktop/DesktopDecoder.h
++++ b/third_party/graphics/container/desktop/DesktopDecoder.h
+@@ -6,12 +6,14 @@
+ #include <map>
+ #include <set>
++#include <string>
+ 
+ class DesktopDecoder {
+ public:
+-    explicit DesktopDecoder(GpuBackend& backend);
++    explicit DesktopDecoder(GpuBackend& backend, const std::string& renderer = {});
+     bool next(SocketStream& stream);
+ private:
+     static thread_local DesktopDecoder* current_;
+     GpuBackend& backend_;
++    const std::string renderer_;
+     gl2_decoder_context_t gl_{};
+     renderControl_decoder_context_t rc_{};
+diff --git a/third_party/graphics/container/desktop/DesktopGpuServer.cpp b/third_party/graphics/container/desktop/DesktopGpuServer.cpp
+index 40a7671..d648e09 100644
+--- a/third_party/graphics/container/desktop/DesktopGpuServer.cpp
++++ b/third_party/graphics/container/desktop/DesktopGpuServer.cpp
+@@ -4,4 +4,5 @@
+ #include "DesktopThread.h"
+ #include <cerrno>
++#include <fcntl.h>
+ #include <csignal>
+ #include <cstdio>
+@@ -49,4 +50,16 @@ void desktop_gpu_trace(const char* format, ...) {
+ DesktopGpuServer::DesktopGpuServer(const std::string& path, const desktopdisplay::Mode& display)
+     : path_(path), backend_(display.width, display.height, true, display.density, display.refreshHz) {
++    // One immutable profile per window, shared by its decoder threads.
++    const int profile = open((path_ + ".renderer").c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
++    if (profile >= 0) {
++        char model[64];
++        const ssize_t size = read(profile, model, sizeof(model));
++        close(profile);
++        if (size > 0 && size < static_cast<ssize_t>(sizeof(model))) {
++            std::string value(model, size);
++            if (value.rfind("Adreno (TM) ", 0) == 0 || value.rfind("Mali-", 0) == 0 ||
++                    value.rfind("PowerVR ", 0) == 0 || value.rfind("Tegra ", 0) == 0) renderer_ = value;
++        }
++    }
+     listener_ = listenLocal(path_);
+     desktop_gpu_trace_path(path_.c_str());
+@@ -212,5 +225,5 @@ void DesktopGpuServer::client(int fd, pid_t process, int processDescriptor) {
+         stream.reset(new SocketStream(fd, 64 * 1024, 0, true));
+         desktopgl::handshake(*stream, false);
+-        DesktopDecoder decoder(backend_);
++        DesktopDecoder decoder(backend_, renderer_);
+         while (!closing_ && decoder.next(*stream)) { }
+     } catch (const std::exception& error) {
+diff --git a/third_party/graphics/container/desktop/DesktopGpuServer.h b/third_party/graphics/container/desktop/DesktopGpuServer.h
+index 425c325..3608a56 100644
+--- a/third_party/graphics/container/desktop/DesktopGpuServer.h
++++ b/third_party/graphics/container/desktop/DesktopGpuServer.h
+@@ -30,4 +30,5 @@ private:
+     GpuBackend backend_;
+     std::string path_, error_;
++    std::string renderer_;
+     int listener_ = -1;
+     int wake_ = -1;

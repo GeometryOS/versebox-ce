@@ -317,12 +317,24 @@ public final class GuestRuntime {
      * @param densityDpi 目标 DPI（Kotlin 侧已按 120..960 校验过，这里再挡一次）
      */
     public void applyDisplayDensity(int densityDpi) throws Exception {
+        applyDisplayDensity(densityDpi, java.util.Collections.emptyMap());
+    }
+
+    public void applyDisplayDensity(int densityDpi, Map<String, String> identity) throws Exception {
         if (densityDpi < 120 || densityDpi > 960)
             throw new IllegalArgumentException("显示密度超出范围：" + densityDpi);
         File prop = new File(directory, "guest.prop");
         if (!prop.isFile()) throw new IllegalStateException("缺少 guest.prop：" + prop.getPath());
         List<String> lines = Files.readAllLines(prop.toPath(), StandardCharsets.UTF_8);
         boolean localSurface = configureDisplayProperties(lines, densityDpi, new DesktopProfile(files.inputs()));
+        lines.removeIf(line -> line.contains("=") && identity.containsKey(line.substring(0, line.indexOf('=')).trim()));
+        for (Map.Entry<String, String> entry : identity.entrySet()) {
+            String key = entry.getKey(), value = entry.getValue();
+            if (!key.matches("ro\\.(product\\.(brand|model|device|name|manufacturer)|serialno)") ||
+                    value.length() == 0 || value.getBytes(StandardCharsets.UTF_8).length > 91 ||
+                    value.chars().anyMatch(Character::isISOControl)) throw new IllegalArgumentException("Invalid device property " + key);
+            lines.add(key + "=" + value);
+        }
         File staging = new File(directory, "guest.prop.display");
         Files.write(staging.toPath(), lines, StandardCharsets.UTF_8);
         Files.move(staging.toPath(), prop.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);

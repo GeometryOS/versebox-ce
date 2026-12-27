@@ -46,6 +46,14 @@ ROM staging 访问三个运行时仓库的 Release 资产，只有拿到令牌�
 
 `app-tests` 的 Android job 运行 `BootGateSequenceTest`。测试直接读取 [启动事件 XML](../../app/src/main/res/values/boot_priority.xml)，覆盖更新提示等待用户响应、响应后继续检查绑定、绑定缺失后导航、解包与修复结果、并发弹窗仲裁及不合法顺序。策略库的 `RomTextsTest` 验证 ROM 版本与完整内容标识的展示顺序。
 
+## 隐私通道的构建与校验
+
+Android 测试任务运行 `:guest-runtime:buildPrivacyBridge` 和 app 单元测试。Java 编译产物交给 SDK Build Tools 的 D8，最低 API 28，输出 `assets/versebox-privacy.jar`。APK 校验器检查其中的 DEX 入口，同时校验渲染器标记、双库一致性和原有编解码协议。测试任务跳过的 ROM、Recovery 和原生校验在正式组装时必须保留。
+
+`:guest-runtime:testDebugUnitTest` 通过测试变体引入同一份桥接源码。[定位夹具](../../guest-runtime/src/test/kotlin/me/kanadex/geometryos/bridge/LocationDemandTest.kt)覆盖空闲与被动监听、请求合并、分来源释放、撤权、跨实例回调和续期中断。客体进程类不进入宿主生产类路径。真机验收还需核对空闲、使用及停止后的实际订阅。
+
+本机渲染器使用独立源码树。CI 在固定提交的干净副本上以 `--fuzz=0` 应用 `tools/renderer-profile.patch`，再使用原构建脚本。升级到已包含该逻辑的提交时同步移除补丁和应用步骤。此过程不改 ROM 版本、下载来源或校验清单。
+
 ## 本机复现
 
 单测（离线，与 app-tests job 同参数）。Robolectric 的 Android SDK 镜像由根构建脚本的 `:stageRobolectricSdk` 预先解析到 `build/robolectric-sdk`，测试只读该目录，运行期不访问 Maven Central；构建期的解析走 `settings.gradle.kts` 里只接管 `org.robolectric` 的镜像：

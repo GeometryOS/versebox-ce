@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -17,6 +18,7 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.basic.BasicComponent
+import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
 import top.yukonga.miuix.kmp.basic.Checkbox
 import top.yukonga.miuix.kmp.basic.CheckboxDefaults
 import top.yukonga.miuix.kmp.basic.Switch
@@ -71,6 +73,7 @@ fun MiuixCheckboxWidget(
     description: String? = null,
     enabled: Boolean = true,
     checked: Boolean,
+    insideMargin: PaddingValues = BasicComponentDefaults.InsideMargin,
     onCheckedChange: (Boolean) -> Unit,
 ) {
     val toggleAction = {
@@ -84,6 +87,7 @@ fun MiuixCheckboxWidget(
         summary = description,
         enabled = enabled,
         onClick = toggleAction,
+        insideMargin = insideMargin,
         endActions = {
             Checkbox(
                 state = ToggleableState(value = checked),

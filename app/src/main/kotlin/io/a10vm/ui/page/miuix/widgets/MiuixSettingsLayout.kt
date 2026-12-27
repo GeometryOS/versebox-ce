@@ -229,15 +229,19 @@ fun LazyListScope.miuixSection(
     title: String? = null,
     cardColors: CardColors? = null,
     cardModifier: Modifier = Modifier,
+    key: String? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (title != null) {
-        item { SmallTitle(text = title, insideMargin = TitleInsideMargin) }
+        item(key = key?.let { "$it:title" }) {
+            SmallTitle(text = title, insideMargin = TitleInsideMargin,
+                modifier = if (key == null) Modifier else Modifier.animateItem())
+        }
     }
-    item {
+    item(key = key) {
         val colors = cardColors ?: CardDefaults.defaultColors()
         Card(
-            modifier = Modifier
+            modifier = (if (key == null) Modifier else Modifier.animateItem())
                 .padding(horizontal = MiuixListMetrics.CardInset)
                 .then(cardModifier)
                 .fillMaxWidth(),

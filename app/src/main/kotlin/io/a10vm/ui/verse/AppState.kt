@@ -504,10 +504,6 @@ class AppState(private val context: Context) {
 
     fun checkDesktop(id: String) = perform(VmService.CHECK_DESKTOP, id)
 
-    fun enableMicrophone(id: String) = perform(VmService.ENABLE_MICROPHONE, id)
-
-    fun enableCamera(id: String) = perform(VmService.ENABLE_CAMERA, id)
-
     fun delete(id: String) = perform(VmService.DELETE, id)
 
     fun installApk(id: String, uri: String) = perform(VmService.INSTALL_APK, id, uri)

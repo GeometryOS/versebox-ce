@@ -78,6 +78,7 @@ import androidx.compose.material.icons.twotone.NotificationsOff
 import androidx.compose.material.icons.twotone.People
 import androidx.compose.material.icons.twotone.PermDeviceInformation
 import androidx.compose.material.icons.twotone.Refresh
+import androidx.compose.material.icons.twotone.Shuffle
 import androidx.compose.material.icons.twotone.RocketLaunch
 import androidx.compose.material.icons.twotone.RoomPreferences
 import androidx.compose.material.icons.twotone.Save
@@ -136,6 +137,7 @@ object AppIcons {
     val Edit = Icons.TwoTone.Edit
     val Delete = Icons.TwoTone.Delete
     val Retry = Icons.TwoTone.Refresh
+    val Shuffle = Icons.TwoTone.Shuffle
     val Save = Icons.TwoTone.Save
     val Share = Icons.TwoTone.Share
     val BugReport = Icons.TwoTone.BugReport

@@ -1,8 +1,6 @@
 package io.a10vm.guestruntime;
 
-import android.Manifest;
 import android.content.Context;
-import android.content.pm.PackageManager;
 import android.hardware.Camera;
 import android.net.LocalSocket;
 import java.io.DataInputStream;
@@ -13,6 +11,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import me.kanadex.geometryos.privacy.Capability;
+import me.kanadex.geometryos.privacy.InstancePrivacy;
 
 /** Public host camera APIs behind the guest's private camera transport. */
 @SuppressWarnings("deprecation")
@@ -21,6 +21,15 @@ public final class HostCameraBridge implements AutoCloseable {
     private final HostStreamServer server;
     private final AtomicInteger nextId = new AtomicInteger();
     private final Map<Integer, HostCameraSession> sessions = new ConcurrentHashMap<>();
+    private volatile InstancePrivacy privacy = new InstancePrivacy();
+
+    public synchronized void applyPrivacy(InstancePrivacy next) {
+        privacy = next;
+        if (!privacy.permits(context, Capability.CAMERA)) {
+            for (HostCameraSession session : sessions.values()) session.close();
+            sessions.clear();
+        }
+    }
 
     private final java.io.File stateRoot;
 
@@ -36,7 +45,8 @@ public final class HostCameraBridge implements AutoCloseable {
 
     public void start() throws IOException {
         org.json.JSONArray cameras = new org.json.JSONArray();
-        for (int id = 0; id < Camera.getNumberOfCameras(); ++id) {
+        int count = privacy.permits(context, Capability.CAMERA) ? Camera.getNumberOfCameras() : 0;
+        for (int id = 0; id < count; ++id) {
             Camera.CameraInfo info = new Camera.CameraInfo();
             Camera.getCameraInfo(id, info);
             cameras.put(info.facing);
@@ -66,7 +76,7 @@ public final class HostCameraBridge implements AutoCloseable {
         if (input.readInt() != 0x41313043 || input.readInt() != 1) throw new IOException("Camera protocol");
         int operation = input.readInt();
         if (operation == 1) {
-            int count = Camera.getNumberOfCameras();
+            int count = privacy.permits(context, Capability.CAMERA) ? Camera.getNumberOfCameras() : 0;
             output.writeInt(count);
             for (int id = 0; id < count; ++id) {
                 Camera.CameraInfo info = new Camera.CameraInfo();
@@ -77,7 +87,7 @@ public final class HostCameraBridge implements AutoCloseable {
             output.flush();
         } else if (operation == 2) {
             int cameraId = input.readInt();
-            if (context.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            if (!privacy.permits(context, Capability.CAMERA)) {
                 output.writeInt(-13); output.flush(); return;
             }
             HostCameraSession session;
@@ -87,14 +97,20 @@ public final class HostCameraBridge implements AutoCloseable {
                 output.writeInt(-19); output.flush(); return;
             }
             int id = nextId.incrementAndGet();
-            sessions.put(id, session);
+            synchronized (this) {
+                if (!privacy.permits(context, Capability.CAMERA)) {
+                    session.close();
+                    output.writeInt(-13); output.flush(); return;
+                }
+                sessions.put(id, session);
+            }
             try {
                 output.writeInt(0); output.writeInt(id); text(output, session.parameters()); output.flush();
                 while (true) {
                     int command;
                     try { command = input.readInt(); }
                     catch (EOFException end) { return; }
-                    if (command == 9) return;
+                    if (command == 9 || !privacy.permits(context, Capability.CAMERA)) return;
                     String parameters = command == 2 ? text(input) : null;
                     int value = command == 8 || command == 10 ? input.readInt() : 0;
                     try {
@@ -113,7 +129,7 @@ public final class HostCameraBridge implements AutoCloseable {
             }
         } else if (operation == 3) {
             HostCameraSession session = sessions.get(input.readInt());
-            if (session == null) { output.writeInt(-19); output.flush(); return; }
+            if (session == null || !privacy.permits(context, Capability.CAMERA)) { output.writeInt(-19); output.flush(); return; }
             output.writeInt(0); output.flush();
             session.stream(output);
         } else {
@@ -122,8 +138,7 @@ public final class HostCameraBridge implements AutoCloseable {
     }
 
     @Override public void close() {
+        applyPrivacy(new InstancePrivacy());
         server.close();
-        for (HostCameraSession session : sessions.values()) session.close();
-        sessions.clear();
     }
 }

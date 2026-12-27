@@ -289,6 +289,7 @@ fun VmManagePage(id: String, useBlur: Boolean) {
     val recoverySummary = guestSettingSummary(device, recovery)
     val network = rememberVmNetwork(id)
     val adb by network.connection.collectAsStateWithLifecycle()
+    val privacy = me.kanadex.geometryos.ui.privacy.rememberPrivacyPanel(id, false)
     val count by network.runningTasks.collectAsStateWithLifecycle()
 
     Scaffold(
@@ -559,20 +560,8 @@ fun VmManagePage(id: String, useBlur: Boolean) {
                         )
                     }
                 }
-                if (!runtime.recovery) SegmentedColumn(title = "权限") {
-                    item {
-                        NavigationItemWidget(
-                            icon = AppIcons.Permission,
-                            title = "开启麦克风 / 相机",
-                            description = "允许客体录音与拍照",
-                            onClick = {
-                                appState.enableMicrophone(id)
-                                appState.enableCamera(id)
-                            },
-                        )
-                    }
-                }
             }
+            privacy(this)
 
             item {
                 SegmentedColumn(title = "备份") {

@@ -248,6 +248,7 @@ fun MiuixVmManagePage(id: String, useBlur: Boolean) {
     val recoverySummary = guestSettingSummary(device, recovery)
     val network = rememberVmNetwork(id)
     val adb by network.connection.collectAsStateWithLifecycle()
+    val privacy = me.kanadex.geometryos.ui.privacy.rememberPrivacyPanel(id, true)
     val count by network.runningTasks.collectAsStateWithLifecycle()
 
     MiuixSettingsScaffold(
@@ -410,34 +411,8 @@ fun MiuixVmManagePage(id: String, useBlur: Boolean) {
                 summary = adb.summary,
                 onClick = { navigator.push(Route.NetworkAdb(id)) },
             )
-            BasicComponent(
-                title = "设置手机 Wi-Fi",
-                summary = "网络不通时先看宿主连接",
-                onClick = {
-                    runCatching {
-                        context.startActivity(
-                            android.content.Intent(android.provider.Settings.ACTION_WIFI_SETTINGS)
-                                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
-                        )
-                    }
-                },
-            )
         }
-
-        miuixSection("相机与声音") {
-            BasicComponent(
-                title = "开启麦克风",
-                summary = "允许客体录音",
-                enabled = VmActions.canImport(runtime),
-                onClick = { appState.enableMicrophone(id) },
-            )
-            BasicComponent(
-                title = "开启相机",
-                summary = "允许客体拍照",
-                enabled = VmActions.canImport(runtime),
-                onClick = { appState.enableCamera(id) },
-            )
-        }
+        privacy(this)
 
         miuixSection("备份") {
             BasicComponent(title = "备份虚拟机", enabled = VmActions.canBackup(runtime), onClick = {

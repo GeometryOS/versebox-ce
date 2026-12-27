@@ -25,6 +25,9 @@ import me.kanadex.geometryos.backup.BackupVmSettings
 import me.kanadex.geometryos.shared.VmInstanceNamePolicy
 import me.kanadex.geometryos.shared.vmsettings.GuestSetting
 import me.kanadex.geometryos.shared.vmsettings.GuestSettings
+import me.kanadex.geometryos.privacy.Capability
+import me.kanadex.geometryos.privacy.HostGrant
+import me.kanadex.geometryos.privacy.InstancePrivacy
 import me.kanadex.geometryos.mapping.PathMappingRule
 import org.json.JSONArray
 import org.json.JSONObject
@@ -61,7 +64,13 @@ class VmRegistry private constructor(context: Context) {
          * v7：`guest_mappings`——每台虚拟机自己的路径映射规则。独立成表而不是塞进
          *     `guest_settings`：规则有固定的十条上限与顺序，按行查询比反复解析 JSON 更稳。
          */
-        private const val DB_VERSION = 10
+        // v11 为每台实例保存隐私配置和独立的提醒记录
+        private const val DB_VERSION = 11
+        private const val IGNORED = "vm_permission_ignore"
+        private const val CREATE_IGNORED = """CREATE TABLE IF NOT EXISTS vm_permission_ignore (
+            vm_id TEXT NOT NULL REFERENCES vm_instance(id) ON DELETE CASCADE,
+            capability TEXT NOT NULL, fingerprint TEXT NOT NULL, PRIMARY KEY(vm_id, capability)
+        )"""
         private const val ADB_KEYS = "network_adb_keys"
         private const val CREATE_ADB_KEYS = """CREATE TABLE IF NOT EXISTS network_adb_keys (
             vm_id TEXT NOT NULL REFERENCES vm_instance(id) ON DELETE CASCADE,
@@ -154,7 +163,8 @@ class VmRegistry private constructor(context: Context) {
                     session_ended_at   INTEGER NOT NULL DEFAULT 0,
                     task_start INTEGER NOT NULL DEFAULT 0,
                     task_end INTEGER NOT NULL DEFAULT 0,
-                    guest_settings TEXT NOT NULL DEFAULT '{}'
+                    guest_settings TEXT NOT NULL DEFAULT '{}',
+                    privacy TEXT NOT NULL DEFAULT '{}'
                 )
                 """.trimIndent()
             )
@@ -164,6 +174,7 @@ class VmRegistry private constructor(context: Context) {
             db.execSQL(mappingIndex())
             db.execSQL(CREATE_ADB)
             db.execSQL(CREATE_ADB_KEYS)
+            db.execSQL(CREATE_IGNORED)
             addComputerColumns(db)
         }
 
@@ -181,6 +192,10 @@ class VmRegistry private constructor(context: Context) {
             if (oldVersion < 8) db.execSQL(CREATE_ADB)
             if (oldVersion < 9) db.execSQL(CREATE_ADB_KEYS)
             if (oldVersion < 10) addComputerColumns(db)
+            if (oldVersion < 11) {
+                db.execSQL("ALTER TABLE $TABLE ADD COLUMN privacy TEXT NOT NULL DEFAULT '{}'")
+                db.execSQL(CREATE_IGNORED)
+            }
             // v1 是初始版本。以后加列走 ALTER TABLE，禁止 DROP（数据不可再生）。
             Log.i(TAG, "数据库升级：$oldVersion → $newVersion")
             if (oldVersion < 7) {
@@ -374,6 +389,63 @@ class VmRegistry private constructor(context: Context) {
         val rows = db().update(TABLE, values, "id=? AND session_started_at>0 AND session_ended_at=0", arrayOf(id))
         if (rows > 0) bumpRevision()
         rows > 0
+    }
+
+    private fun readPrivacy(id: String): InstancePrivacy = db().query(
+        TABLE, arrayOf("privacy"), "id=?", arrayOf(id), null, null, null,
+    ).use {
+        check(it.moveToFirst()) { "虚拟机已不存在" }
+        InstancePrivacy.decode(it.getString(0))
+    }
+
+    internal fun privacy(id: String): InstancePrivacy = writeLock.withLock { readPrivacy(id) }
+
+    internal fun changePrivacy(id: String, change: (InstancePrivacy) -> InstancePrivacy): InstancePrivacy =
+        writeLock.withLock {
+            val database = db()
+            val before = readPrivacy(id)
+            val after = change(before)
+            if (before == after) return@withLock before
+            database.transaction {
+                val values = ContentValues().apply { put("privacy", after.encode()) }
+                check(database.update(TABLE, values, "id=?", arrayOf(id)) == 1)
+                for (key in Capability.entries) if (before.needs(key) != after.needs(key))
+                    database.delete(IGNORED, "vm_id=? AND capability=?", arrayOf(id, key.name))
+                check(readPrivacy(id) == after)
+            }
+            bumpRevision()
+            after
+        }
+
+    // 宿主授权变化影响所有实例，主动忽略只写当前实例和本次实际展示的缺项
+    internal fun reviewPermissions(
+        id: String, facts: Map<Capability, HostGrant>, ignore: Map<Capability, HostGrant> = emptyMap(),
+        forBoot: Boolean = true,
+    ): Map<Capability, HostGrant> = writeLock.withLock {
+        val database = db()
+        val profile = readPrivacy(id)
+        val missing = facts.filter { (key, fact) -> profile.needs(key) && !fact.allowed }.toMutableMap()
+        database.transaction {
+            for ((key, fact) in facts) {
+                if (fact.allowed) database.delete(IGNORED, "capability=?", arrayOf(key.name))
+                else database.delete(IGNORED, "capability=? AND fingerprint<>?", arrayOf(key.name, fact.fingerprint))
+                if (key in missing && ignore[key] == fact) {
+                    database.replaceOrThrow(IGNORED, null, ContentValues().apply {
+                        put("vm_id", id)
+                        put("capability", key.name)
+                        put("fingerprint", fact.fingerprint)
+                    })
+                }
+            }
+            if (forBoot) database.query(IGNORED, arrayOf("capability", "fingerprint"), "vm_id=?", arrayOf(id),
+                null, null, null).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val key = Capability.entries.find { it.name == cursor.getString(0) } ?: continue
+                    if (missing[key]?.fingerprint == cursor.getString(1)) missing.remove(key)
+                }
+            }
+        }
+        missing
     }
 
     internal fun adbComputers(id: String): List<AdbComputer> = writeLock.withLock {
@@ -855,6 +927,7 @@ class VmRegistry private constructor(context: Context) {
         sessionStartedAt = getColumnIndex("session_started_at").let { index -> if (index < 0) 0L else getLong(index) },
         sessionEndedAt = getColumnIndex("session_ended_at").let { index -> if (index < 0) 0L else getLong(index) },
         guestSettings = GuestSettings.decodeInstanceSettings(getString(getColumnIndexOrThrow("guest_settings"))),
+        privacy = InstancePrivacy.decode(getString(getColumnIndexOrThrow("privacy"))),
     )
 
     private fun insert(device: VmDevice, nameKey: String? = null) {
@@ -871,6 +944,7 @@ class VmRegistry private constructor(context: Context) {
             put("legacy", if (device.legacy) 1 else 0)
             put("display_mode", device.displayMode)
             put("guest_settings", GuestSettings.encodeInstanceSettings(device.guestSettings))
+            put("privacy", device.privacy.encode())
             put("rom_payload", device.romPayload)
             put("rom_source", device.romSource)
             put("created_at", device.createdAt)

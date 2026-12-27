@@ -2,6 +2,9 @@
 // Copyright (C) 2026 VerseBox contributors
 package io.a10vm.ui.page
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
@@ -110,16 +113,16 @@ internal fun NetworkAdbPage(id: String, miuix: Boolean, useBlur: Boolean) {
     } else {
         MaterialNetwork(panel, model, useBlur, selectScope, selectPeer, details, copy)
     }
-    if (lanPrompt) NetworkConfirm(miuix, "允许局域网连接？", AdbPanel.LAN_WARNING, "允许", "取消",
+    if (lanPrompt) SettingsConfirm(miuix, "允许局域网连接？", AdbPanel.LAN_WARNING, "允许", "取消",
         { lanPrompt = false; model.scope(true) }, { lanPrompt = false })
     panel.connection.peers.firstOrNull { it.id == selection && it.online }?.let { peer ->
-        NetworkConfirm(miuix, "断开设备？", "${peer.address}\nSHA-256\n${peer.fingerprint}", "断开", "取消",
+        SettingsConfirm(miuix, "断开设备？", "${peer.address}\nSHA-256\n${peer.fingerprint}", "断开", "取消",
             { selection = null; model.disconnect(peer) }, { selection = null })
     }
 }
 
 @Composable
-private fun NetworkConfirm(
+internal fun SettingsConfirm(
     miuix: Boolean, title: String, message: String, confirm: String, dismiss: String,
     accept: () -> Unit, cancel: () -> Unit,
 ) {
@@ -182,15 +185,17 @@ private fun MiuixNetwork(
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun MaterialAdbScaffold(
+internal fun MaterialSettingsScaffold(
     title: String, useBlur: Boolean, actions: @Composable RowScope.() -> Unit = {},
+    imePadding: Boolean = false,
     content: LazyListScope.() -> Unit,
 ) {
     val navigator = LocalNavigator.current
     val behavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
     val backdrop = rememberMaterial3BlurBackdrop(useBlur)
     Scaffold(
-        modifier = Modifier.fillMaxSize().imePadding().nestedScroll(behavior.nestedScrollConnection),
+        modifier = Modifier.fillMaxSize().then(if (imePadding) Modifier.imePadding() else Modifier)
+            .nestedScroll(behavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
         topBar = {
             LargeFlexibleTopAppBar(
@@ -222,10 +227,10 @@ private fun MaterialNetwork(
     selectScope: (Int) -> Unit, selectPeer: (AdbPeer) -> Unit, selectKey: (String) -> Unit, copy: () -> Unit,
 ) {
     val state = panel.connection
-    MaterialAdbScaffold(ADB_TITLE, useBlur, actions = { NotificationMenu(miuix = false) }) {
+    MaterialSettingsScaffold(ADB_TITLE, useBlur, actions = { NotificationMenu(miuix = false) }, imePadding = true) {
             if (!state.loaded) {
                 item { PageLoadingIndicator("正在读取设置…", Modifier.fillParentMaxSize()) }
-                return@MaterialAdbScaffold
+                return@MaterialSettingsScaffold
             }
             item {
                 SegmentedColumn(title = "调试") {
@@ -233,8 +238,8 @@ private fun MaterialNetwork(
                         SwitchWidget(iconPlaceholder = false, title = ADB_TITLE, description = state.status,
                             checked = state.config.enabled, onCheckedChange = model::toggle, enabled = panel.canToggle)
                     }
-                    item { NetworkChoice("监听范围", AdbPanel.scopes, panel.scopeIndex, selectScope) }
-                    item { NetworkChoice("端口模式", AdbPanel.modes, panel.mode, model::mode) }
+                    item { MaterialSettingChoice("监听范围", AdbPanel.scopes, panel.scopeIndex, selectScope) }
+                    item { MaterialSettingChoice("端口模式", AdbPanel.modes, panel.mode, model::mode) }
                     item {
                         BaseItemContainer {
                             OutlinedTextField(
@@ -518,10 +523,10 @@ internal fun AdbComputerPage(id: String, fingerprint: String, miuix: Boolean, us
         }
     }
     if (miuix) MiuixSettingsScaffold(title = "计算机详情", enableBlur = useBlur, showBackButton = true,
-        imePadding = true, content = content)
-    else MaterialAdbScaffold("计算机详情", useBlur, content = content)
+        content = content)
+    else MaterialSettingsScaffold("计算机详情", useBlur, content = content)
     row?.connections?.firstOrNull { it.id == disconnect && it.online }?.let { peer ->
-        NetworkConfirm(miuix, "断开连接？", peer.address, "断开", "取消",
+        SettingsConfirm(miuix, "断开连接？", peer.address, "断开", "取消",
             { disconnect = null; model.disconnect(peer) }, { disconnect = null })
     }
     val selected = action ?: return
@@ -546,7 +551,7 @@ internal fun AdbComputerPage(id: String, fingerprint: String, miuix: Boolean, us
         }
         if (miuix) MiuixNameDialog(selected.title, "备注", alias, error, edit, dismiss, save, enabled = !saving)
         else MaterialNameDialog(selected.title, "备注", alias, error, edit, dismiss, save, enabled = !saving)
-    } else NetworkConfirm(miuix, selected.title, "${row.name}\n${selected.description}\n\nSHA-256\n$fingerprint",
+    } else SettingsConfirm(miuix, selected.title, "${row.name}\n${selected.description}\n\nSHA-256\n$fingerprint",
         selected.confirm, "取消", {
             close()
             model.permission(fingerprint, selected.permission)
@@ -585,14 +590,14 @@ private fun LazyListScope.computerSection(miuix: Boolean, title: String, entries
 }
 
 @Composable
-private fun NetworkChoice(title: String, choices: List<String>, selected: Int, change: (Int) -> Unit) {
+internal fun MaterialSettingChoice(title: String, choices: List<String>, selected: Int, change: (Int) -> Unit) {
     var show by remember { mutableStateOf(false) }
     BaseWidget(title = title, description = choices[selected], iconPlaceholder = false, onClick = { show = true })
     if (show) AlertDialog(
         title = { Text(title) },
         onDismissRequest = { show = false },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 choices.forEachIndexed { index, label ->
                     val select = { show = false; change(index) }
                     Row(Modifier.fillMaxWidth().clickable(onClick = select).padding(vertical = 8.dp),

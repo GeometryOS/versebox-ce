@@ -47,6 +47,7 @@ data class VmDevice(
     /** 该会话的结束时间；0 = 仍在运行或从未结束。 */
     val sessionEndedAt: Long = 0L,
     val guestSettings: Map<String, String> = emptyMap(),
+    val privacy: me.kanadex.geometryos.privacy.InstancePrivacy = me.kanadex.geometryos.privacy.InstancePrivacy.defaults(),
 )
 
 internal data class VmRomBinding(val key: String, val payload: String, val source: String)

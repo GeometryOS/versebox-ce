@@ -73,6 +73,9 @@ sealed interface Route : NavKey {
     data class NetworkAdb(val id: String) : Route
 
     @Serializable
+    data class VmPrivacy(val id: String, val section: String) : Route
+
+    @Serializable
     data class AdbComputer(val id: String, val fingerprint: String) : Route
 
     @Serializable

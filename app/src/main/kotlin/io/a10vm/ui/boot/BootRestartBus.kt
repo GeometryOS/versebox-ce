@@ -11,9 +11,11 @@ import kotlinx.coroutines.flow.update
 object BootRestartBus {
     private val pending = MutableStateFlow<Map<String, Boolean>>(emptyMap())
     private val repairing = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+    private val leavingRecovery = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     val vmIds = pending.asStateFlow()
 
     fun request(vmId: String, recovery: Boolean = false) {
+        leavingRecovery.remove(vmId)
         repairing.remove(vmId)
         if (vmId.isNotEmpty()) pending.update { it + (vmId to recovery) }
     }
@@ -23,6 +25,10 @@ object BootRestartBus {
     }
 
     fun retry(vmId: String) = request(vmId, repairing.remove(vmId) ?: false)
+
+    fun afterRecovery(vmId: String) { leavingRecovery.add(vmId) }
+
+    fun takeRecoveryExit(vmId: String) = leavingRecovery.remove(vmId)
 
     fun consume(vmId: String): Boolean? = pending.getAndUpdate { it - vmId }[vmId]
 }

@@ -17,10 +17,26 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import me.kanadex.geometryos.privacy.Capability;
+import me.kanadex.geometryos.privacy.InstancePrivacy;
 
 /** Host sensor subscriptions shared by the guest Sensors HAL command and polling channels. */
 public final class HostSensorBridge implements AutoCloseable, SensorEventListener2 {
     private final SensorManager manager;
+    private final Context context;
+    private volatile InstancePrivacy privacy = new InstancePrivacy();
+
+    private boolean allowed(int type) {
+        return privacy.allowsSensor(type) && ((type != Sensor.TYPE_STEP_COUNTER && type != Sensor.TYPE_STEP_DETECTOR)
+                || privacy.permits(context, Capability.STEPS));
+    }
+
+    public synchronized void applyPrivacy(InstancePrivacy next) {
+        privacy = next;
+        for (int handle : new ArrayList<>(enabled.keySet())) {
+            if (!allowed(sensors.get(handle - 1).getType())) activate(handle, false);
+        }
+    }
     private final HostStreamServer server;
     private final java.io.File capabilityFile;
     private final List<Sensor> sensors = new ArrayList<>();
@@ -50,12 +66,12 @@ public final class HostSensorBridge implements AutoCloseable, SensorEventListene
     }
 
     public HostSensorBridge(Context context, java.io.File stateRoot) throws IOException {
+        this.context = context.getApplicationContext();
         manager = context.getSystemService(SensorManager.class);
         capabilityFile = new java.io.File(stateRoot, "host-device-capabilities.json");
         for (Sensor sensor : manager.getSensorList(Sensor.TYPE_ALL)) {
             int mode = sensor.getReportingMode();
             if (sensor.isWakeUpSensor() || mode == Sensor.REPORTING_MODE_ONE_SHOT ||
-                    sensor.getType() == Sensor.TYPE_STEP_COUNTER || sensor.getType() == Sensor.TYPE_STEP_DETECTOR ||
                     sensor.getType() == Sensor.TYPE_HEART_RATE || sensor.getType() == 32 /* dynamic meta */)
                 continue;
             sensors.add(sensor);
@@ -79,7 +95,7 @@ public final class HostSensorBridge implements AutoCloseable, SensorEventListene
 
     public List<Integer> types() {
         List<Integer> result = new ArrayList<>();
-        for (Sensor sensor : sensors) if (!result.contains(sensor.getType())) result.add(sensor.getType());
+        for (Sensor sensor : sensors) if (allowed(sensor.getType()) && !result.contains(sensor.getType())) result.add(sensor.getType());
         return result;
     }
 
@@ -94,8 +110,10 @@ public final class HostSensorBridge implements AutoCloseable, SensorEventListene
         if (input.readInt() != 0x41313053 || input.readInt() != 1) throw new IOException("Sensor protocol");
         switch (input.readInt()) {
             case 1:
-                output.writeInt(sensors.size());
-                for (int index = 0; index < sensors.size(); index++) {
+                List<Integer> visible = new ArrayList<>();
+                for (int i = 0; i < sensors.size(); ++i) if (allowed(sensors.get(i).getType())) visible.add(i);
+                output.writeInt(visible.size());
+                for (int index : visible) {
                     Sensor sensor = sensors.get(index);
                     output.writeInt(index + 1); output.writeInt(sensor.getType());
                     text(output, sensor.getName()); text(output, sensor.getVendor());
@@ -137,6 +155,7 @@ public final class HostSensorBridge implements AutoCloseable, SensorEventListene
             return 0;
         }
         try {
+            if (!allowed(sensor.getType())) return -13;
             long period = periods.containsKey(handle) ? periods.get(handle) : 20_000_000L;
             long latency = latencies.containsKey(handle) ? latencies.get(handle) : 0;
             if (!manager.registerListener(this, sensor, (int) Math.min(Integer.MAX_VALUE, period / 1000),
@@ -176,6 +195,7 @@ public final class HostSensorBridge implements AutoCloseable, SensorEventListene
     @Override public synchronized void onSensorChanged(SensorEvent event) {
         Integer handle = handles.get(event.sensor);
         if (!running || handle == null || !enabled.containsKey(handle)) return;
+        if (!allowed(event.sensor.getType())) { activate(handle, false); return; }
         float[] values = SensorEventValues.copy(event.sensor.getType(), event.values);
         if (values == null) {
             if (!invalidOrientationLogged) {

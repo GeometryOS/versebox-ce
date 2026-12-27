@@ -13,4 +13,6 @@ runs:
       working-directory: build/ci-renderer
       run: |
         set -euo pipefail
+        test -x "$(command -v patch)"
+        patch --batch --fuzz=0 -p1 < "$GITHUB_WORKSPACE/tools/renderer-profile.patch"
         sh scripts/build-desktop-window.sh

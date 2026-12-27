@@ -102,7 +102,8 @@ jobs:
         run: |
           set -euo pipefail
           ./gradlew --no-daemon --console=plain \
-            :app:verifyClientUi :guest-runtime:buildNetworkAdbd :guest-runtime:testDebugUnitTest :app:testDebugUnitTest \
+            :app:verifyClientUi :guest-runtime:buildPrivacyBridge :guest-runtime:buildNetworkAdbd \
+            :guest-runtime:testDebugUnitTest :app:testDebugUnitTest \
             -x :app:verifyRecoveryAssets \
             -x :app:stageRomAssets -x :app:verifyRomAssets -PciSkipNativeVerify=true
       - uses: ./.github/actions/test-report

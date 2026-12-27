@@ -10,6 +10,7 @@ import androidx.compose.ui.graphics.vector.PathNode
 import androidx.compose.ui.graphics.vector.group
 import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.basic.ArrowRight
 import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.icon.extended.Delete
 import top.yukonga.miuix.kmp.icon.extended.ExpandLess
@@ -23,6 +24,7 @@ import top.yukonga.miuix.kmp.icon.extended.Tune
 object AppMiuixIcons {
     // --- App Icons ---
     val Settings = MiuixIcons.Regular.Settings
+    val ArrowRight = MiuixIcons.Basic.ArrowRight
     val Info = MiuixIcons.Regular.Info
     val Refresh = MiuixIcons.Regular.Refresh
     val Ok = MiuixIcons.Regular.Ok

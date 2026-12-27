@@ -87,7 +87,8 @@ internal object GuestSettingCategories {
     val DISPLAY = GuestSettingCategory("display", VmDisplayTexts.GROUP, 10)
     val RUN = GuestSettingCategory("run", "运行", 20)
     val NETWORK = GuestSettingCategory("network", "网络", 40)
-    val all = listOf(DISPLAY, RUN, NETWORK).sortedBy { it.order }.also { categories ->
+    val PRIVACY = GuestSettingCategory("privacy", "权限与隐私", 50)
+    val all = listOf(DISPLAY, RUN, NETWORK, PRIVACY).sortedBy { it.order }.also { categories ->
         require(categories.distinctBy { it.key }.size == categories.size)
     }
 
@@ -208,9 +209,12 @@ internal object VmSettingDispatcher {
     val transfer = VmSettingPolicy(SettingAccess.Running)
     val backup = VmSettingPolicy(SettingAccess.Stopped)
     val networkAdb = VmSettingPolicy()
+    val privacy = VmSettingPolicy()
+    val identity = VmSettingPolicy(effect = SettingEffect.Restart)
     const val ADB_TITLE = "网络 ADB"
     val policies = (GuestSettings.all.map { it.key to it.policy } + listOf(
         "transfer" to transfer, "backup" to backup, "networkAdb" to networkAdb,
+        "privacy" to privacy, "identity" to identity,
     )).also { entries -> require(entries.distinctBy { it.first }.size == entries.size) }.toMap()
 
     private class LiveBinding(
@@ -221,6 +225,7 @@ internal object VmSettingDispatcher {
     )
 
     private val bindings = listOf(
+        LiveBinding(key = "privacy", update = { session, device, _ -> session.updatePrivacy(device.privacy) }),
         LiveBinding(
             key = "networkAdb",
             start = { context, session ->

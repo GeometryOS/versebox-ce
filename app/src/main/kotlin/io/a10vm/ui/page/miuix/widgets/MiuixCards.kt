@@ -24,6 +24,7 @@ import me.kanadex.geometryos.shared.VmErrorTextPolicy
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.a10vm.ui.icons.AppMiuixIcons
+import io.a10vm.ui.theme.VerseBoxTheme
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Icon
@@ -145,28 +146,37 @@ fun MiuixStatCard(modifier: Modifier = Modifier, title: String, value: String, o
     }
 }
 
-/**
- * 提示卡：primaryContainer 25% 底 + primary 色 SemiBold 正文 + 16dp 内边距，没有图标。
- * 文字统一用 body2。
-
- */
 @Composable
-fun MiuixTipCard(text: String, modifier: Modifier = Modifier) {
+internal fun miuixErrorScheme() = if (VerseBoxTheme.useMiuixMonet) {
+    VerseBoxTheme.colorScheme
+} else {
+    VerseBoxTheme.colorScheme.copy(
+        errorContainer = MiuixTheme.colorScheme.errorContainer,
+        onErrorContainer = MiuixTheme.colorScheme.onErrorContainer,
+    )
+}
+
+@Composable
+fun MiuixTipCard(
+    text: String, modifier: Modifier = Modifier,
+    warning: androidx.compose.ui.text.AnnotatedString? = null,
+) {
+    val error = if (warning != null) miuixErrorScheme() else null
     Card(
         modifier = modifier.fillMaxWidth(),
         colors = CardDefaults.defaultColors(
-            color = MiuixTheme.colorScheme.primaryContainer.copy(alpha = 0.25f),
-            contentColor = MiuixTheme.colorScheme.onSurface,
+            color = error?.errorContainer ?: MiuixTheme.colorScheme.primaryContainer.copy(alpha = 0.25f),
+            contentColor = error?.onErrorContainer ?: MiuixTheme.colorScheme.onSurface,
         ),
     ) {
         Text(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(16.dp),
-            text = text,
+            text = warning ?: androidx.compose.ui.text.AnnotatedString(text),
             style = MiuixTheme.textStyles.body2,
             fontWeight = FontWeight.SemiBold,
-            color = MiuixTheme.colorScheme.primary,
+            color = error?.error ?: MiuixTheme.colorScheme.primary,
         )
     }
 }

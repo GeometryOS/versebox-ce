@@ -2,6 +2,7 @@
 // Copyright (C) 2023-2026 iamr0s, InstallerX Revived contributors
 package io.a10vm.ui.page.main.widget.setting
 
+import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -95,6 +96,8 @@ fun BaseWidget(
     clickHaptic: HapticFeedbackType? = HapticFeedbackType.VirtualKey,
     trailingDivider: Boolean = false,
     foreContent: @Composable BoxScope.() -> Unit = {},
+    titleBadge: (@Composable () -> Unit)? = null,
+    animateDescription: Boolean = false,
     trailingContent: @Composable BoxScope.(interactionSource: MutableInteractionSource) -> Unit = {},
 ) {
     val haptic = LocalHapticFeedback.current
@@ -214,11 +217,9 @@ fun BaseWidget(
     val supportingContent: (@Composable () -> Unit)? =
         description?.let { text ->
             {
-                Text(
-                    text = text,
-                    style = descriptionStyle,
-                    modifier = Modifier.alpha(alpha),
-                )
+                if (animateDescription) Crossfade(text, label = "SettingValue") { value ->
+                    Text(value, style = descriptionStyle, modifier = Modifier.alpha(alpha))
+                } else Text(text, style = descriptionStyle, modifier = Modifier.alpha(alpha))
             }
         }
 
@@ -255,10 +256,11 @@ fun BaseWidget(
         Box(
             modifier = Modifier.alpha(alpha),
         ) {
-            Text(
-                text = title,
-                style = titleStyle,
-            )
+            if (titleBadge == null) Text(text = title, style = titleStyle)
+            else Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Text(text = title, style = titleStyle, modifier = Modifier.weight(1f, fill = false))
+                titleBadge()
+            }
 
             foreContent()
         }

@@ -1,9 +1,7 @@
 package io.a10vm.ui
 
-import android.Manifest
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.os.Build
+import me.kanadex.geometryos.privacy.PermissionDispatcher
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -23,6 +21,7 @@ import io.a10vm.ui.verse.VerseBoxApp
  * 记录定位（09/05）、ROM 定位 + 自动修复（09/04）、打开 ROM 管理（C2 导入）。
  */
 class MainActivity : ComponentActivity() {
+    internal val permissions = PermissionDispatcher(this)
     private lateinit var preferences: AppPreferences
     private lateinit var state: AppState
 
@@ -36,11 +35,6 @@ class MainActivity : ComponentActivity() {
         consumeIntent(intent)
         setContent {
             VerseBoxApp(preferences, state)
-        }
-        if (Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2)
         }
     }
 

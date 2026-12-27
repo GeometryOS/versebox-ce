@@ -3,6 +3,7 @@
 """Verify native startup inputs in the final CI APK."""
 import argparse
 import hashlib
+import io
 import json
 from pathlib import Path
 import re
@@ -59,7 +60,7 @@ def verify(apk: Path) -> None:
         unique = set(members)
         if len(members) != len(unique):
             raise ValueError("duplicate ZIP members")
-        required = {MANIFEST, "assets/kanadex-rom/index.json", LIB + RENDERER,
+        required = {MANIFEST, "assets/kanadex-rom/index.json", "assets/versebox-privacy.jar", LIB + RENDERER,
                     LIB + ALIAS, LIB + "libversebox_kanadex_logo.so",
                     LIB + "liba9vm-source-linker.so"}
         daemons = {LIB + f"libverse-adbd-{api}.so" for api in (28, 29, 35)}
@@ -72,6 +73,10 @@ def verify(apk: Path) -> None:
             if header[:7] != b"\x7fELF\x02\x01\x01" or header[16:20] != b"\x03\x00\xb7\x00":
                 raise ValueError(f"{name} must be an AArch64 PIE")
         verify_recovery(archive)
+        with zipfile.ZipFile(io.BytesIO(archive.read("assets/versebox-privacy.jar"))) as bridge:
+            dex = bridge.read("classes.dex")
+            if not dex.startswith(b"dex\n") or b"Lme/kanadex/geometryos/bridge/PrivacyBridge;" not in dex:
+                raise ValueError("invalid guest privacy bridge")
         a9_linker = archive.read(LIB + "liba9vm-source-linker.so")
         if len(a9_linker) < 20 or a9_linker[:7] != b"\x7fELF\x02\x01\x01" or a9_linker[18:20] != b"\xb7\x00":
             raise ValueError("A9 resident linker is not a little-endian AArch64 ELF")
@@ -92,6 +97,8 @@ def verify(apk: Path) -> None:
             if len(data) != entry["bytes"] or hashlib.sha256(data).hexdigest() != entry["sha256"]:
                 raise ValueError(f"{name} differs from its manifest size or SHA-256")
         renderer = archive.read(LIB + RENDERER)
+        if not all(tag in renderer for tag in (b".renderer", b"Imagination Technologies", b"Nvidia")):
+            raise ValueError("renderer lacks per-window GPU profiles")
         if archive.read(LIB + ALIAS) != renderer:
             raise ValueError("A10 renderer alias differs from the source-built A15 renderer")
         codec = manifest["codec"]

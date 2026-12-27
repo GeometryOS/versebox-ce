@@ -13,6 +13,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -28,6 +29,7 @@ public final class FrameworkSession implements AutoCloseable {
     private final Map<String, File> logs = new LinkedHashMap<>();
     private final List<String> romServices = new ArrayList<>();
     private Map<String, String> desktopEnvironment;
+    private final CompletableFuture<Void> desktopChecked = new CompletableFuture<>();
     private Map<String, String> helperEnvironment;
     private boolean inputStarted;
     private boolean desktopSession;
@@ -380,7 +382,13 @@ public final class FrameworkSession implements AutoCloseable {
             // 所以这里早启动一次即可，失败不代表会话失败。
             if (inputSocket != null) startInput(environment);
             Thread desktopCheck = new Thread(
-                    () -> checkDesktopInBackground(rom, environment, firstBootDesktop),
+                    () -> {
+                        try {
+                            checkDesktopInBackground(rom, environment, firstBootDesktop);
+                        } finally {
+                            desktopChecked.complete(null);
+                        }
+                    },
                     "guest-desktop-check");
             desktopCheck.setDaemon(true);
             desktopCheck.start();
@@ -1200,19 +1208,44 @@ public final class FrameworkSession implements AutoCloseable {
      * keep the measured argv byte-for-byte.
      */
     private List<String> packageArguments(String[] arguments) throws Exception {
+        return applicationArguments("io.a10vm.guest.GuestCommand", "", arguments);
+    }
+
+    // 后台检查结束才允许可选适配进程查询系统服务。检查超时也不阻塞会话。
+    public void afterDesktopCheck(Runnable action) {
+        desktopChecked.thenRun(action);
+    }
+
+    public Process startPrivacyBridge(File adapter) throws Exception {
+        if (!isAlive() || desktopEnvironment == null) throw new IllegalStateException("Guest is offline");
+        Map<String, String> environment = packageEnvironment();
+        String extra = ":" + adapter.getCanonicalPath();
+        environment.put("CLASSPATH", environment.get("CLASSPATH") + extra);
+        List<String> command = applicationArguments("me.kanadex.geometryos.bridge.PrivacyBridge",
+                extra, new String[]{Integer.toString(files.frameworkSdk())});
+        command.set(0, files.nativeFile(command.get(0)).getPath());
+        command.add(0, files.nativeFile("ld-android.so").getPath());
+        ProcessBuilder builder = new ProcessBuilder(command).directory(new File(directory, "rootfs"));
+        builder.environment().clear();
+        builder.environment().putAll(environment);
+        builder.redirectErrorStream(true);
+        return builder.start();
+    }
+
+    private List<String> applicationArguments(String entry, String extra, String[] arguments) throws Exception {
         List<String> command = new ArrayList<>();
         if (files.frameworkSdk() < 35) {
             command.addAll(Arrays.asList("app_process64", "-Xnoimage-dex2oat",
                     "-Djava.library.path=" + javaLibraryPath(), "/system/bin",
-                    "io.a10vm.guest.GuestCommand"));
+                    entry));
         } else {
             JSONObject profile = files.inputs().optJSONObject("runtimeProfile");
             String wrapper = profile == null ? "io.a10vm.guest.A15GuestApplication"
                     : profile.optString("appClass", "io.a10vm.guest.A15GuestApplication");
             command.addAll(dalvikArguments("-Xnoimage-dex2oat",
-                    new File(directory, "framework-check.dex").getPath(), wrapper, false));
+                    new File(directory, "framework-check.dex").getPath() + extra, wrapper, false));
             command.add(Integer.toString(files.frameworkSdk()));
-            command.add("io.a10vm.guest.GuestCommand");
+            command.add(entry);
         }
         command.addAll(Arrays.asList(arguments));
         return command;

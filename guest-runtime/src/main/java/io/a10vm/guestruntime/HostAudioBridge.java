@@ -1,8 +1,6 @@
 package io.a10vm.guestruntime;
 
-import android.Manifest;
 import android.content.Context;
-import android.content.pm.PackageManager;
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
 import android.media.AudioRecord;
@@ -15,11 +13,26 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.EOFException;
 import java.io.IOException;
+import me.kanadex.geometryos.privacy.Capability;
+import me.kanadex.geometryos.privacy.InstancePrivacy;
 
 /** PCM transport for the guest audio HAL, using ordinary host audio APIs. */
 public final class HostAudioBridge implements AutoCloseable {
     private final Context context;
     private final HostStreamServer server;
+    private volatile InstancePrivacy privacy = new InstancePrivacy();
+    private final java.util.Set<LocalSocket> captures = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    public synchronized void applyPrivacy(InstancePrivacy next) {
+        privacy = next;
+        if (!privacy.permits(context, Capability.MICROPHONE)) {
+            for (LocalSocket socket : captures) {
+                try { socket.close(); }
+                catch (IOException error) { Log.w("A10VM", "Closing microphone", error); }
+            }
+            captures.clear();
+        }
+    }
 
     public HostAudioBridge(Context context) throws IOException {
         this(context, context.getFilesDir());
@@ -31,7 +44,7 @@ public final class HostAudioBridge implements AutoCloseable {
     }
 
     public void start() throws IOException { server.start(); }
-    @Override public void close() { server.close(); }
+    @Override public void close() { applyPrivacy(new InstancePrivacy()); server.close(); }
 
     private void serve(LocalSocket socket) throws Exception {
         DataInputStream input = new DataInputStream(socket.getInputStream());
@@ -47,8 +60,11 @@ public final class HostAudioBridge implements AutoCloseable {
                      encoding != AudioFormat.ENCODING_PCM_8BIT)) {
                 output.writeInt(-22); output.flush(); return;
             }
-            if (capture && context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                output.writeInt(-13); output.flush(); return;
+            if (capture) synchronized (this) {
+                if (!privacy.permits(context, Capability.MICROPHONE)) {
+                    output.writeInt(-13); output.flush(); return;
+                }
+                captures.add(socket);
             }
             int mask = capture ? (channels == 1 ? AudioFormat.CHANNEL_IN_MONO : AudioFormat.CHANNEL_IN_STEREO) :
                     (channels == 1 ? AudioFormat.CHANNEL_OUT_MONO : AudioFormat.CHANNEL_OUT_STEREO);
@@ -60,7 +76,10 @@ public final class HostAudioBridge implements AutoCloseable {
                 record = new AudioRecord.Builder().setAudioSource(MediaRecorder.AudioSource.MIC)
                         .setAudioFormat(format).setBufferSizeInBytes(capacity).build();
                 if (record.getState() != AudioRecord.STATE_INITIALIZED) throw new IOException("Host audio input initialization");
-                record.startRecording();
+                synchronized (this) {
+                    if (!captures.contains(socket) || !privacy.permits(context, Capability.MICROPHONE)) return;
+                    record.startRecording();
+                }
                 if (record.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) throw new IOException("Host recording did not start");
             } else {
                 track = new AudioTrack.Builder().setAudioAttributes(new AudioAttributes.Builder()
@@ -85,6 +104,7 @@ public final class HostAudioBridge implements AutoCloseable {
                     int result;
                     if (capture) {
                         result = record.read(pcm, 0, bytes, AudioRecord.READ_BLOCKING);
+                        if (!captures.contains(socket) || !privacy.getMicrophone()) return;
                         if (muted && result > 0) java.util.Arrays.fill(pcm, 0, result, (byte) 0);
                     } else {
                         input.readFully(pcm, 0, bytes);
@@ -122,6 +142,7 @@ public final class HostAudioBridge implements AutoCloseable {
         } catch (IllegalArgumentException | IllegalStateException error) {
             output.writeInt(-19); output.flush(); Log.w("A10VM", "Host audio device", error);
         } finally {
+            if (capture) captures.remove(socket);
             if (record != null) record.release();
             if (track != null) track.release();
         }

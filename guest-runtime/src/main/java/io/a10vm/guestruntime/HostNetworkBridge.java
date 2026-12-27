@@ -4,16 +4,13 @@ import android.content.Context;
 import android.content.BroadcastReceiver;
 import android.content.Intent;
 import android.content.IntentFilter;
-import android.content.pm.PackageManager;
 import android.net.ConnectivityManager;
 import android.net.DhcpInfo;
-import android.net.LinkAddress;
 import android.net.LinkProperties;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.NetworkRequest;
 import android.net.ProxyInfo;
-import android.net.RouteInfo;
 import android.net.wifi.WifiInfo;
 import android.net.wifi.ScanResult;
 import android.net.wifi.WifiManager;
@@ -26,7 +23,6 @@ import android.os.Build;
 import android.provider.Settings;
 import android.util.Log;
 import java.io.File;
-import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
@@ -34,6 +30,9 @@ import java.util.HashMap;
 import java.util.Map;
 import org.json.JSONArray;
 import org.json.JSONObject;
+import me.kanadex.geometryos.privacy.Capability;
+import me.kanadex.geometryos.privacy.InstancePrivacy;
+import me.kanadex.geometryos.privacy.NetworkProjection;
 
 /** Publishes the host default network and routes Wi-Fi radio controls to the system panel. */
 public final class HostNetworkBridge implements AutoCloseable {
@@ -41,6 +40,15 @@ public final class HostNetworkBridge implements AutoCloseable {
     private final ConnectivityManager manager;
     private final WifiManager wifi;
     private final File directory;
+    private InstancePrivacy privacy = new InstancePrivacy();
+
+    public synchronized void applyPrivacy(InstancePrivacy next) {
+        privacy = next;
+        wifiConnections.clear();
+        scanUpdated = null;
+        publish();
+        refresh();
+    }
     private HandlerThread thread;
     private Handler handler;
     private FileObserver actions;
@@ -48,7 +56,7 @@ public final class HostNetworkBridge implements AutoCloseable {
     private long actionSequence;
     private Boolean scanUpdated;
     private final Map<Network, WifiInfo> wifiConnections = new HashMap<>();
-    private final WifiEvents wifiCallback;
+    private WifiEvents wifiCallback;
     private boolean wifiRegistered;
     private final BroadcastReceiver receiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
@@ -73,7 +81,8 @@ public final class HostNetworkBridge implements AutoCloseable {
         WifiEvents(int flags) { super(flags); }
         @Override public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) {
             synchronized (HostNetworkBridge.this) {
-                if (Build.VERSION.SDK_INT >= 29 && caps.getTransportInfo() instanceof WifiInfo)
+                if (this != wifiCallback) return;
+                if (Build.VERSION.SDK_INT >= 29 && privacy.permits(context, Capability.WIFI) && caps.getTransportInfo() instanceof WifiInfo)
                     wifiConnections.put(network, (WifiInfo) caps.getTransportInfo());
                 else wifiConnections.remove(network);
                 publish();
@@ -94,8 +103,6 @@ public final class HostNetworkBridge implements AutoCloseable {
         wifi = context.getApplicationContext().getSystemService(WifiManager.class);
         directory = stateRoot.getCanonicalFile();
         directory.mkdirs();
-        wifiCallback = Build.VERSION.SDK_INT >= 31
-                ? new WifiEvents(ConnectivityManager.NetworkCallback.FLAG_INCLUDE_LOCATION_INFO) : new WifiEvents();
     }
 
     public synchronized void start() throws Exception {
@@ -128,6 +135,8 @@ public final class HostNetworkBridge implements AutoCloseable {
 
     private void registerWifiCallback() {
         if (wifi == null) return;
+        wifiCallback = Build.VERSION.SDK_INT >= 31 && privacy.permits(context, Capability.WIFI)
+                ? new WifiEvents(ConnectivityManager.NetworkCallback.FLAG_INCLUDE_LOCATION_INFO) : new WifiEvents();
         manager.registerNetworkCallback(new NetworkRequest.Builder()
                 .addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(), wifiCallback, handler);
         wifiRegistered = true;
@@ -179,7 +188,7 @@ public final class HostNetworkBridge implements AutoCloseable {
             Files.deleteIfExists(request.toPath());
             if ("panel".equals(action)) context.startActivity(wifiSettingsIntent()
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-            else if ("scan".equals(action)) scanUpdated = wifi != null && wifi.startScan();
+            else if ("scan".equals(action)) scanUpdated = wifi != null && privacy.permits(context, Capability.WIFI) && wifi.startScan();
             else throw new IllegalArgumentException("Unknown Wi-Fi relay action");
             actionSequence++;
             writeSnapshot();
@@ -195,45 +204,6 @@ public final class HostNetworkBridge implements AutoCloseable {
         catch (Exception error) { Log.e("A10VM", "Host network snapshot", error); }
     }
 
-    /**
-     * The host's real wlan0 MAC when the platform exposes it.
-     *
-     * <p>Android 10+ returns 02:00:00:00:00:00 from WifiInfo.getMacAddress() for
-     * every app (MAC randomization), and the guest then shows "unavailable" on the
-     * WLAN details page. NetworkInterface still reports the interface's own
-     * hardware address to an app with ACCESS_NETWORK_STATE, so prefer it and keep
-     * the WifiInfo value only as the fallback. A9/A10 use the same snapshot field.
-     */
-    private static String hardwareAddress(String fallback) {
-        // /sys/class/net/<if>/address is the one place Android still exposes the
-        // interface MAC to a normal app (NetworkInterface.getHardwareAddress() is
-        // filtered to 02:00:00:00:00:00 on 10+ by the platform's MAC randomization
-        // policy). Read it first; fall back to NetworkInterface, then WifiInfo.
-        try {
-            java.io.File sysfs = new java.io.File("/sys/class/net/wlan0/address");
-            if (sysfs.isFile()) {
-                String text = new String(java.nio.file.Files.readAllBytes(sysfs.toPath()),
-                        java.nio.charset.StandardCharsets.US_ASCII).trim();
-                if (text.matches("(?i)([0-9a-f]{2}:){5}[0-9a-f]{2}"))
-                    return text.toUpperCase(java.util.Locale.US);
-            }
-        } catch (Throwable ignored) { }
-        try {
-            java.net.NetworkInterface wlan = java.net.NetworkInterface.getByName("wlan0");
-            if (wlan != null) {
-                byte[] value = wlan.getHardwareAddress();
-                if (value != null && value.length == 6) {
-                    StringBuilder text = new StringBuilder();
-                    for (byte part : value) {
-                        if (text.length() > 0) text.append(':');
-                        text.append(String.format(java.util.Locale.US, "%02X", part));
-                    }
-                    return text.toString();
-                }
-            }
-        } catch (Throwable ignored) { }
-        return fallback;
-    }
 
     private synchronized void writeSnapshot() throws Exception {
         if (!registered) return;
@@ -249,12 +219,12 @@ public final class HostNetworkBridge implements AutoCloseable {
             WifiInfo info = connectionInfo(network);
             wireless.put("connected", wireless.getInt("state") == WifiManager.WIFI_STATE_ENABLED
                     && info != null && info.getSupplicantState() == SupplicantState.COMPLETED);
-            wireless.put("locationPermission", context.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION)
-                    == PackageManager.PERMISSION_GRANTED);
+            boolean shared = privacy.permits(context, Capability.WIFI);
+            wireless.put("locationPermission", shared);
             LocationManager location = context.getSystemService(LocationManager.class);
             wireless.put("locationEnabled", location != null && location.isLocationEnabled());
             if (info != null) wireless.put("ssid", info.getSSID()).put("bssid", info.getBSSID())
-                    .put("mac", hardwareAddress(info.getMacAddress())).put("networkId", info.getNetworkId())
+                    .put("networkId", info.getNetworkId())
                     .put("rssi", info.getRssi()).put("frequency", info.getFrequency())
                     .put("linkSpeed", info.getLinkSpeed()).put("ip", info.getIpAddress());
             if (info != null && Build.VERSION.SDK_INT >= 31) wireless.put("security", info.getCurrentSecurityType());
@@ -266,7 +236,7 @@ public final class HostNetworkBridge implements AutoCloseable {
             // ScanResult.timestamp is host elapsedRealtime microseconds. Carry
             // a matching host clock sample so the guest can preserve scan age.
             wireless.put("hostElapsedRealtimeMicros", android.os.SystemClock.elapsedRealtimeNanos() / 1000);
-            if (context.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+            if (shared) {
                 try {
                     for (ScanResult scan : wifi.getScanResults()) scans.put(new JSONObject().put("ssid", scan.SSID)
                             .put("bssid", scan.BSSID).put("frequency", scan.frequency).put("level", scan.level)
@@ -300,15 +270,7 @@ public final class HostNetworkBridge implements AutoCloseable {
                     .put("upstreamKbps", caps.getLinkUpstreamBandwidthKbps())
                     .put("interface", links.getInterfaceName()).put("mtu", mtu(links))
                     .put("domains", links.getDomains());
-            JSONArray addresses = new JSONArray(), dns = new JSONArray(), routes = new JSONArray();
-            for (LinkAddress address : links.getLinkAddresses()) addresses.put(address.toString());
-            for (InetAddress address : links.getDnsServers()) dns.put(address.getHostAddress());
-            for (RouteInfo route : links.getRoutes()) {
-                routes.put(new JSONObject().put("destination", route.getDestination().toString())
-                        .put("gateway", route.getGateway() == null ? "" : route.getGateway().getHostAddress())
-                        .put("interface", route.getInterface()).put("type", Build.VERSION.SDK_INT >= 33 ? route.getType() : 1));
-            }
-            snapshot.put("addresses", addresses).put("dns", dns).put("routes", routes);
+            NetworkProjection.putLinks(snapshot, links);
             ProxyInfo proxy = links.getHttpProxy();
             if (proxy != null) snapshot.put("proxy", new JSONObject().put("host", proxy.getHost())
                     .put("port", proxy.getPort()).put("exclusions", new JSONArray(proxy.getExclusionList()))
@@ -318,6 +280,7 @@ public final class HostNetworkBridge implements AutoCloseable {
             if (Build.VERSION.SDK_INT >= 30 && links.getNat64Prefix() != null)
                 snapshot.put("nat64", links.getNat64Prefix().toString());
         }
+        NetworkProjection.apply(snapshot, privacy, directory.getPath());
         // Publish the ID first: a new guest agent must bind sockets to the new host network.
         atomicWrite("host-network-id", snapshot.getLong("hostNetId") + "\n");
         atomicWrite("host-network.json", snapshot.toString() + "\n");

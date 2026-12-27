@@ -23,12 +23,16 @@ fun NavigationItemWidget(
     iconPlaceholder: Boolean = true,
     title: String,
     description: String,
+    titleBadge: (@Composable () -> Unit)? = null,
+    animateDescription: Boolean = false,
     onClick: () -> Unit,
 ) {
     BaseWidget(
         icon = icon,
         iconPlaceholder = iconPlaceholder,
         title = title,
+        titleBadge = titleBadge,
+        animateDescription = animateDescription,
         description = description,
         onClick = onClick,
     ) {

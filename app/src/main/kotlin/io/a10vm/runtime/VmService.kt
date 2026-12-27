@@ -1,8 +1,12 @@
 package io.a10vm.runtime
 
 import android.app.*
+import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
+import me.kanadex.geometryos.privacy.PermissionDispatcher
+import me.kanadex.geometryos.privacy.Capability
+import io.a10vm.ui.boot.BootRestartBus
+import me.kanadex.geometryos.privacy.InstancePrivacy
 import android.content.pm.ServiceInfo
 import android.os.*
 import android.util.Log
@@ -52,8 +56,6 @@ class VmService : Service() {
         const val INSTALL_APK = "io.a10vm.INSTALL_GUEST_APK"
         const val IMPORT_APPS = "io.a10vm.IMPORT_HOST_APPS"
         const val IMPORT_FILES = "io.a10vm.IMPORT_GUEST_FILES"
-        const val ENABLE_MICROPHONE = "io.a10vm.ENABLE_MICROPHONE"
-        const val ENABLE_CAMERA = "io.a10vm.ENABLE_CAMERA"
         const val DELETE = "io.a10vm.DELETE_DEVICE"
         const val EXTRA_INSTANCE = "instance"
         const val EXTRA_RECOVERY = "recovery"
@@ -74,10 +76,36 @@ class VmService : Service() {
         private const val SAFE_STOP_CLOSE_MILLIS = 3_000L
 
         private val ACTIONS = setOf(INSPECT, START, STOP, CHECK_DESKTOP, INSTALL_APK,
-            IMPORT_APPS, IMPORT_FILES, ENABLE_MICROPHONE, ENABLE_CAMERA, DELETE)
+            IMPORT_APPS, IMPORT_FILES, DELETE)
         private val windows = ConcurrentHashMap<String, Endpoint>()
 
-        private var activeService: VmService? = null
+        @Volatile private var activeService: VmService? = null
+
+        internal fun refreshPrivacy(id: String? = null) {
+            val service = activeService ?: return
+            service.main.post {
+                if (service.destroyed) return@post
+                service.diagnostics.execute {
+                    for (inst in service.instances.values.toList()) {
+                        if (id != null && id != inst.id) continue
+                        val session = inst.session ?: continue
+                        if (session.isRecovery || session.isClosed) continue
+                        if (inst.deleted) continue
+                        val profile = runCatching {
+                            session.updatePrivacy()
+                        }.getOrElse { failure ->
+                            Log.w(TAG, "Cannot refresh devices for " + inst.id, failure)
+                            InstancePrivacy()
+                        }
+                        service.main.post refresh@{
+                            if (service.destroyed || inst.session !== session || session.isClosed) return@refresh
+                            service.updateCapabilities(inst, profile)
+                            service.publishForeground()
+                        }
+                    }
+                }
+            }
+        }
 
         internal suspend fun <T> captureStopped(id: String, capture: (VmDevice, () -> Unit) -> T): T {
             val caller = currentCoroutineContext()
@@ -279,6 +307,7 @@ class VmService : Service() {
         @Volatile var detail = ""
         @Volatile var microphone = false
         @Volatile var camera = false
+        @Volatile var location = false
         @Volatile var deleting = false
         @Volatile var deleted = false
 
@@ -304,6 +333,7 @@ class VmService : Service() {
     override fun onCreate() {
         super.onCreate()
         activeService = this
+        permissionChanges = PermissionDispatcher.observeHost(this) { refreshPrivacy() }
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL, "Android 虚拟机", NotificationManager.IMPORTANCE_LOW),
         )
@@ -621,12 +651,8 @@ class VmService : Service() {
             publish(inst)
             return START_NOT_STICKY
         }
-        inst.microphone = !recovery && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED &&
-                (inst.microphone || action == START || action == ENABLE_MICROPHONE)
-        inst.camera = !recovery && checkSelfPermission(android.Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED &&
-                (inst.camera || action == START || action == ENABLE_CAMERA)
-        if (Build.VERSION.SDK_INT >= 29) startForeground(10, notification(), foregroundTypes())
-        else startForeground(10, notification())
+        if (action == START) updateCapabilities(inst, if (recovery) InstancePrivacy() else device.privacy)
+        publishForeground()
         // 解析不到 ROM 时先看"包还在不在"：包在就交给 worker 里的自愈去重解，
         // 只有包真的不在了才拒绝启动（那种情况才需要用户重新导入）。
         //
@@ -763,10 +789,6 @@ class VmService : Service() {
                         if (command.hasExtra("restartRecovery")) update(inst, "BUSY", "正在重新启动虚拟机")
                         else update(inst, "IDLE", inst.name + " 已关机。")
                     }
-                    ENABLE_MICROPHONE -> update(inst, if (session.alive) "RUNNING" else "IDLE",
-                        if (inst.microphone) "麦克风已开启。请在 ${inst.name} 内允许应用录音。" else "请先允许 " + appLabel + " 使用麦克风。")
-                    ENABLE_CAMERA -> update(inst, if (session.alive) "RUNNING" else "IDLE",
-                        if (inst.camera) "相机已开启。请在 ${inst.name} 内允许应用使用相机。" else "请先允许 " + appLabel + " 使用相机。")
                     INSTALL_APK -> {
                         require(session.alive) { "请先启动 ${inst.name}" }
                         val uri = android.net.Uri.parse(requireNotNull(command.getStringExtra("uri")))
@@ -893,6 +915,10 @@ class VmService : Service() {
                         if (inst.stopRequested.getAndSet(false)) {
                             update(inst, "IDLE", inst.name + " 已关机。")
                             stopForegroundIfIdle()
+                        } else if (!command.getBooleanExtra("restartRecovery", false)) {
+                            BootRestartBus.afterRecovery(inst.id)
+                            update(inst, "IDLE", "正在返回虚拟机")
+                            stopForegroundIfIdle()
                         } else {
                             val next = Intent(this, VmService::class.java).setAction(START)
                                 .putExtra(EXTRA_INSTANCE, inst.id)
@@ -913,6 +939,7 @@ class VmService : Service() {
                     if (inst.session?.alive != true) {
                         inst.microphone = false
                         inst.camera = false
+                        inst.location = false
                         if (!inst.busy.get()) stopForegroundIfIdle()
                     }
                     publish(inst)
@@ -1016,6 +1043,7 @@ class VmService : Service() {
                         inst.busy.set(false)
                         inst.microphone = false
                         inst.camera = false
+                        inst.location = false
                         stopForegroundIfIdle()
                         if (!inst.deleted) publish(inst)
                     }
@@ -1055,19 +1083,38 @@ class VmService : Service() {
         }
     }
 
+    private fun updateCapabilities(inst: Instance, profile: InstancePrivacy) {
+        inst.microphone = profile.permits(this, Capability.MICROPHONE)
+        inst.camera = profile.permits(this, Capability.CAMERA)
+        inst.location = profile.permits(this, Capability.POSITION) || profile.permits(this, Capability.WIFI)
+    }
+
+    private fun publishForeground() {
+        if (Build.VERSION.SDK_INT < 29) return startForeground(10, notification())
+        val types = foregroundTypes()
+        try {
+            startForeground(10, notification(), types)
+        } catch (denied: SecurityException) {
+            if (Build.VERSION.SDK_INT < 34 || types == ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) throw denied
+            Log.w(TAG, "Foreground device access unavailable", denied)
+            startForeground(10, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        }
+    }
+
     private fun foregroundTypes(): Int {
         val microphone = instances.values.any { it.microphone }
         val camera = instances.values.any { it.camera }
         return (if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0) or
+                (if (Build.VERSION.SDK_INT >= 29 && instances.values.any { it.location }) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0) or
                 (if (Build.VERSION.SDK_INT >= 30 && microphone) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0) or
                 (if (Build.VERSION.SDK_INT >= 30 && camera) ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA else 0)
     }
 
     private fun stopForegroundIfIdle() {
         if (instances.values.none { it.session?.alive == true }) {
-            instances.values.forEach { it.microphone = false; it.camera = false }
+            instances.values.forEach { it.microphone = false; it.camera = false; it.location = false }
             stopForeground(STOP_FOREGROUND_REMOVE)
-        }
+        } else if (!destroyed) publishForeground()
     }
 
     /**
@@ -1376,8 +1423,11 @@ class VmService : Service() {
         client?.send(Message.obtain(null, what).apply { this.data = data }); true
     } catch (_: RemoteException) { false }
 
+    private var permissionChanges: java.io.Closeable? = null
+
     override fun onDestroy() {
         if (activeService === this) activeService = null
+        permissionChanges?.close()
         destroyed = true
         watcher.shutdownNow()
         diagnostics.shutdown()

@@ -32,13 +32,16 @@ fun InfoTipCard(
     text: String,
     modifier: Modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
     icon: ImageVector? = AppIcons.Tip,
+    warning: androidx.compose.ui.text.AnnotatedString? = null,
 ) {
+    val foreground = if (warning == null) MaterialTheme.colorScheme.onTertiary else MaterialTheme.colorScheme.onErrorContainer
     Card(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.8f),
-            contentColor = MaterialTheme.colorScheme.onTertiary,
+            containerColor = if (warning == null) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.8f)
+                else MaterialTheme.colorScheme.errorContainer,
+            contentColor = foreground,
         ),
     ) {
         Row(
@@ -52,11 +55,11 @@ fun InfoTipCard(
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onTertiary,
+                    tint = foreground,
                 )
             }
             Text(
-                text = text,
+                text = warning ?: androidx.compose.ui.text.AnnotatedString(text),
                 style = MaterialTheme.typography.bodyMediumEmphasized,
             )
         }

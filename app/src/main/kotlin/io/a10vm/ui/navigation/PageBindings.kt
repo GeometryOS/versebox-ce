@@ -7,8 +7,13 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import me.kanadex.geometryos.network.AdbDraft
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LifecycleStartEffect
 import me.kanadex.geometryos.display.android.GuestSettingAction
 import me.kanadex.geometryos.network.NetworkAdbViewModel
+import me.kanadex.geometryos.privacy.PrivacyViewModel
+import me.kanadex.geometryos.privacy.PanelSection
+import androidx.activity.compose.LocalActivity
+import io.a10vm.ui.MainActivity
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -33,6 +38,26 @@ import me.kanadex.geometryos.shared.vmsettings.GuestSettings
  * 由导航容器提供同一个实例，其余状态随页面离开组合而释放。
  */
 internal val LocalBackup = staticCompositionLocalOf<BackupViewModel> { error("Backup navigation host missing") }
+
+@Composable
+internal fun rememberVmPrivacy(id: String, page: PanelSection): PrivacyViewModel {
+    val activity = LocalActivity.current as MainActivity
+    val scope = rememberCoroutineScope()
+    val model = remember(activity, id, page) { PrivacyViewModel(activity, id, activity.permissions, scope, page) }
+    LifecycleStartEffect(model) {
+        val permissions = model.observe()
+        val network = model.observeNetwork()
+        onStopOrDispose {
+            permissions.cancel()
+            network?.cancel()
+        }
+    }
+    LifecycleResumeEffect(model) {
+        model.resume()
+        onPauseOrDispose { }
+    }
+    return model
+}
 
 @Composable
 internal fun rememberVmNetwork(id: String): NetworkAdbViewModel {

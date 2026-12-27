@@ -488,6 +488,7 @@ internal fun MaterialNameDialog(
     title: String, label: String, value: String, error: String?,
     onValueChange: (String) -> Unit, onDismiss: () -> Unit, onConfirm: () -> Unit,
     enabled: Boolean = true,
+    trailingIcon: (@Composable () -> Unit)? = null,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -499,6 +500,7 @@ internal fun MaterialNameDialog(
                     onValueChange = onValueChange,
                     enabled = enabled,
                     singleLine = true,
+                    trailingIcon = trailingIcon,
                     label = { Text(label) },
                 )
                 if (error != null) {
