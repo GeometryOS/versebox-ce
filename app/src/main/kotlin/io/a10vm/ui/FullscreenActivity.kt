@@ -51,6 +51,7 @@ import io.a10vm.ui.boot.BootFault
 import io.a10vm.ui.boot.BootHost
 import io.a10vm.ui.boot.BootLauncher
 import me.kanadex.geometryos.boot.BootGateSequence
+import me.kanadex.geometryos.privacy.PrivacyChannel
 import io.a10vm.ui.boot.BootRestartBus
 import io.a10vm.ui.boot.BootViewModel
 import io.a10vm.ui.boot.BootUiState
@@ -81,6 +82,8 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
  * （浅色模式下白边会被误认为「画面挂了」）。
  */
 class FullscreenActivity : ComponentActivity() {
+    internal val permissions = me.kanadex.geometryos.privacy.PermissionDispatcher(this)
+    internal val bootRecovery get() = recovery
     private val preferences by lazy { AppPreferences.get(this) }
 
     /** 运行态的唯一来源（StateFlow：ViewModel 需要 collect 它，而不是在组合里读 Compose 状态）。 */
@@ -158,6 +161,7 @@ class FullscreenActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         deviceId = intent.getStringExtra(VmService.EXTRA_INSTANCE).orEmpty()
         recovery = savedInstanceState?.getBoolean(VmService.EXTRA_RECOVERY) ?: false
+        if (savedInstanceState?.getBoolean("pendingPrivacy") == true) BootRestartBus.request(deviceId, recovery)
         if (deviceId.isEmpty()) {
             // C1：入口没带参数。给一张「打不开这台虚拟机」的告知框再退出，而不是白屏消失
             // （`09/03` §2 C1：判据是「不崩」，动作是「返回首页」）。
@@ -253,6 +257,8 @@ class FullscreenActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean(VmService.EXTRA_RECOVERY, recovery)
+        val boot = bootViewModel?.state?.value
+        outState.putBoolean("pendingPrivacy", boot?.awaitingPermissions == true || !boot?.romGate?.permissions.isNullOrEmpty())
         super.onSaveInstanceState(outState)
     }
 
@@ -276,6 +282,8 @@ class FullscreenActivity : ComponentActivity() {
 
     override fun onPostResume() {
         super.onPostResume()
+        if (deviceId.isNotEmpty()) VmService.refreshPrivacy(deviceId)
+        bootViewModel?.refreshPermissions()
         applyGateDecision()
     }
 
@@ -287,6 +295,7 @@ class FullscreenActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        PrivacyChannel.focus(deviceId, false)
         if (deviceId.isNotEmpty()) vm.unbind()
         display?.connect(null)
         super.onStop()
@@ -294,6 +303,7 @@ class FullscreenActivity : ComponentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        PrivacyChannel.focus(deviceId, hasFocus)
         if (hasFocus) hideSystemBars()
     }
 

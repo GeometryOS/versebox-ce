@@ -218,7 +218,7 @@ internal class VmPrompts private constructor(private val context: Context) {
         val key = intent.getStringExtra(GATE_TOKEN) ?: return null
         val window = gates.entries.firstOrNull { it.value.vmId == vmId && it.value.prompt.token == key }
             ?: return null
-        if (!intent.hasExtra(RESPONSE)) return null
+        if (!intent.hasExtra(RESPONSE) || window.value.prompt.permissions.isNotEmpty()) return null
         val gate = gates.remove(window.key) ?: return null
         publish()
         return gate.prompt to intent.getBooleanExtra(RESPONSE, false)
@@ -287,8 +287,11 @@ internal class VmPrompts private constructor(private val context: Context) {
                 fun response(confirmed: Boolean) = activity(Intent(open).putExtra(GATE_TOKEN, prompt.token)
                     .putExtra(RESPONSE, confirmed))
                 val builder = notification(gate.name, prompt.title + "\n" + prompt.message, activity(open))
-                prompt.dismissText?.let { builder.addAction(button(it, response(false))) }
-                builder.addAction(button(prompt.confirmText, response(true))).build()
+                if (prompt.permissions.isEmpty()) {
+                    prompt.dismissText?.let { builder.addAction(button(it, response(false))) }
+                    builder.addAction(button(prompt.confirmText, response(true)))
+                }
+                builder.build()
             }
         }
         for (tag in posted.keys.toList()) {

@@ -7,13 +7,13 @@ import android.provider.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.flow.first
 import io.a10vm.runtime.VmDevices
 import io.a10vm.ui.BootLogText
 import me.kanadex.geometryos.boot.BootGateSequence
+import me.kanadex.geometryos.privacy.PermissionDispatcher
 import io.a10vm.ui.verse.VmRuntime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -66,7 +66,7 @@ internal class BootViewModel(
     private val roms = RomRepository.get(context)
     private val sequence = BootGateSequence(context.resources)
     private var gateJob: kotlinx.coroutines.Job? = null
-    private var pendingGateResponse: kotlinx.coroutines.CompletableDeferred<Boolean>? = null
+    private var pendingGateResponse: kotlinx.coroutines.CompletableDeferred<BootAction.RespondToGate>? = null
 
     /** 上一次看到的启动会话：变了就是「又启动了一次」，日志要清空重来。 */
     private var lastSession = ""
@@ -105,6 +105,25 @@ internal class BootViewModel(
     init {
         scope.launch { animatorsEnabled = withContext(Dispatchers.IO) { animationsEnabled() } }
         scope.launch { runtime.collect { applyRuntime(it) } }
+        scope.launch { PermissionDispatcher.changes.collect { refreshPermissions() } }
+    }
+
+    internal fun refreshPermissions() {
+        val gate = _state.value.romGate ?: return
+        if (gate.permissions.isEmpty()) return
+        scope.launch {
+            val dispatcher = (context as io.a10vm.ui.FullscreenActivity).permissions
+            val current = try {
+                dispatcher.review(vmId, forBoot = true)
+            } catch (failure: IllegalStateException) {
+                if (failure is kotlinx.coroutines.CancellationException) throw failure
+                emptyMap()
+            }
+            if (_state.value.romGate === gate && current != gate.permissions) {
+                // 其他窗口授予了部分权限，剩余项仍需单独确认
+                pendingGateResponse?.complete(BootAction.RespondToGate(gate, false, recheck = true))
+            }
+        }
     }
 
     fun requestStart() {
@@ -148,18 +167,29 @@ internal class BootViewModel(
                 }
             }
         },
+        permissions = {
+            val owner = context as io.a10vm.ui.FullscreenActivity
+            if (owner.bootRecovery) emptyMap() else owner.permissions.review(vmId, forBoot = true)
+        },
         ask = ::askGate,
     )
 
     private suspend fun askGate(gate: RomGate): Boolean {
-        val response = kotlinx.coroutines.CompletableDeferred<Boolean>()
+        val response = kotlinx.coroutines.CompletableDeferred<BootAction.RespondToGate>()
         pendingGateResponse = response
         _state.update { it.copy(romGate = gate) }
         return try {
-            response.await()
+            val answer = response.await()
+            if (gate.permissions.isNotEmpty()) {
+                _state.update { it.copy(romGate = null, awaitingPermissions = true) }
+                val dispatcher = (context as io.a10vm.ui.FullscreenActivity).permissions
+                if (answer.confirmed) dispatcher.request(vmId, gate.permissions.keys)
+                else if (answer.ignore) dispatcher.review(vmId, forBoot = true, ignore = gate.permissions)
+            }
+            answer.confirmed || answer.recheck
         } finally {
             pendingGateResponse = null
-            _state.update { it.copy(romGate = null) }
+            _state.update { it.copy(romGate = null, awaitingPermissions = false) }
         }
     }
 
@@ -233,7 +263,7 @@ internal class BootViewModel(
             BootAction.Restart -> restart()
             BootAction.Recheck -> requestStart()
             is BootAction.RespondToGate -> if (_state.value.romGate === action.gate) {
-                pendingGateResponse?.complete(action.confirmed)
+                pendingGateResponse?.complete(action)
             } else Unit
             BootAction.ConsumeMessage -> _state.update { it.copy(message = null) }
         }
@@ -281,6 +311,12 @@ internal class BootViewModel(
         val stopping = runtime.stopping || (sawRunning && !runtime.running && runtime.busy)
         // 停止完成（两种来源都算）：服务不再忙、也不在跑，且不是错误态。
         val stopFinished = (runtime.stopping.not() || !runtime.busy) && !runtime.running && !runtime.busy && !runtime.failed
+        if (stopFinished && BootRestartBus.takeRecoveryExit(vmId)) {
+            hadFirstFrame = false
+            onEnterFromOutside()
+            BootRestartBus.request(vmId)
+            return
+        }
         val exit = (sawRunning || runtime.stopping || _state.value.stopping) && stopFinished
 
         val stage = when {
@@ -441,7 +477,7 @@ internal fun rememberBootViewModel(
     startGuest: () -> Unit,
     navigate: (BootGateSequence.Result) -> Unit,
 ): BootViewModel {
-    val context = LocalContext.current
+    val context = checkNotNull(androidx.activity.compose.LocalActivity.current)
     val scope = rememberCoroutineScope()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     return remember(context, vmId, vmName, romLine, runtime, scope, startGuest, navigate, lifecycle) {

@@ -33,6 +33,10 @@ fun BootHost(
     val visible = order.visible(state)
     val prompts = remember(changes, order) { changes?.map(order::visible) }
     VmPromptHost(useMiuix, vmId, visible, prompts) {
-        if (useMiuix) MiuixBootDialogs(visible, onAction) else Material3BootDialogs(visible, onAction)
+        if (visible.awaitingPermissions) return@VmPromptHost
+        val gate = visible.romGate
+        if (gate != null && gate.permissions.isNotEmpty()) {
+            me.kanadex.geometryos.ui.privacy.PermissionSheet(useMiuix, gate, onAction)
+        } else if (useMiuix) MiuixBootDialogs(visible, onAction) else Material3BootDialogs(visible, onAction)
     }
 }

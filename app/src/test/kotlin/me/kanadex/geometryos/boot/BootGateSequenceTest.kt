@@ -5,6 +5,7 @@ package me.kanadex.geometryos.boot
 import io.a10vm.ui.boot.BootFault
 import io.a10vm.ui.boot.BootTexts
 import io.a10vm.ui.boot.BootUiState
+import io.a10vm.ui.boot.PermissionChoice
 import io.a10vm.ui.boot.RomGate
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
@@ -16,6 +17,9 @@ import me.kanadex.geometryos.rom.RomGate as PayloadGate
 import me.kanadex.geometryos.rom.RomSource
 import me.kanadex.geometryos.rom.RomVersionEntry
 import me.kanadex.versebox.R
+import me.kanadex.geometryos.privacy.Capability
+import me.kanadex.geometryos.privacy.GrantRoute
+import me.kanadex.geometryos.privacy.HostGrant
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -35,6 +39,50 @@ class BootGateSequenceTest {
     )
     private val current = entry("1.0", "a")
     private val newer = entry("1.1", "b")
+
+    @Test fun onlyExplicitConfirmationAppliesPermissionSelection() {
+        val gate = RomGate(BootEvent.ShowPermissions, "权限未授予", "", "确定", "本次跳过")
+        for (choice in PermissionChoice.entries) {
+            val skip = choice.response(gate, confirm = false)
+            assertSame(gate, skip.gate)
+            assertFalse(skip.confirmed || skip.ignore || skip.recheck)
+            val submit = choice.response(gate, confirm = true)
+            assertEquals(choice == PermissionChoice.AUTHORIZE, submit.confirmed)
+            assertEquals(choice == PermissionChoice.IGNORE, submit.ignore)
+        }
+    }
+
+    @Test fun permissionsFollowRepairAndRecheckAfterSettings() = runBlocking {
+        val gap = HostGrant(GrantRoute.REQUEST, "Permission denied")
+        val denied = mapOf(Capability.CAMERA to gap, Capability.MICROPHONE to gap)
+        var checks = 0
+        var dialogs = 0
+        val ready = BootGateSequence.Inspection(PayloadGate.Ready, current.key, current.rowId)
+        val repair = sequence.run({ current.ref }, { listOf(current) },
+            { ready.copy(gate = PayloadGate.NeedsExtract) }, { checks++; denied }) { error("Premature permission prompt") }
+        assertTrue(repair is BootGateSequence.Result.Repair)
+        assertEquals(0, checks)
+        val result = sequence.run({ current.ref }, { listOf(current) }, { ready }, {
+            if (checks++ == 0) denied else denied - Capability.CAMERA
+        }) { gate ->
+            assertEquals(BootEvent.ShowPermissions, gate.event)
+            assertEquals(2 - dialogs, gate.permissions.size)
+            dialogs++ == 0
+        }
+        assertEquals(2, dialogs)
+        assertEquals(BootGateSequence.Result.Start, result)
+    }
+
+    @Test fun changingBindingDuringApprovalCannotStartOldPayload() = runBlocking {
+        var binding = current.ref
+        val result = sequence.run({ binding }, { listOf(current) },
+            { BootGateSequence.Inspection(PayloadGate.Ready, current.key, current.rowId) },
+            { mapOf(Capability.WIFI to HostGrant(GrantRoute.LOCATION_SETTINGS)) }) {
+            binding = newer.ref
+            false
+        }
+        assertEquals(BootGateSequence.Result.OpenVersions, result)
+    }
 
     @Test
     fun updateSuspendsSelectionAndNavigationOnBothResponses() = runBlocking {

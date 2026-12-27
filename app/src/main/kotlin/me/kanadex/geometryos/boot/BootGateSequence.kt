@@ -13,6 +13,8 @@ import me.kanadex.geometryos.rom.RomTexts
 import me.kanadex.geometryos.rom.RomVersionEntry
 import me.kanadex.geometryos.rom.RomVersionPolicy
 import me.kanadex.versebox.R
+import me.kanadex.geometryos.privacy.Capability
+import me.kanadex.geometryos.privacy.HostGrant
 
 /*
  * The app-level sequence runs applicable events in resource order. Each event may suspend, and a
@@ -39,7 +41,8 @@ internal class EventOrder<E : Enum<E>>(names: Array<String>, catalog: List<E>) {
 
 internal enum class BootEvent {
     CheckInstance, ShowNoInstance, CheckUpdate, ShowUpdate, CheckSelection, ShowMissingSelection, OpenVersions,
-    CheckPayload, ShowSelectionChanged, ReopenVersions, ShowMissingPayload, OpenRomList, RepairPayload, StartGuest,
+    CheckPayload, ShowSelectionChanged, ReopenVersions, ShowMissingPayload, OpenRomList, RepairPayload,
+    CheckPermissions, ShowPermissions, StartGuest,
     ShowStartupFailure, ShowRuntimeAlert, ShowSnapshotProgress, ShowSnapshotFailure,
 }
 
@@ -61,7 +64,11 @@ internal class BootGateSequence(names: Array<String>) {
         before(BootEvent.ShowMissingPayload, BootEvent.OpenRomList)
         before(BootEvent.CheckPayload, BootEvent.RepairPayload)
         before(BootEvent.OpenRomList, BootEvent.StartGuest)
-        before(BootEvent.RepairPayload, BootEvent.StartGuest)
+        before(BootEvent.OpenRomList, BootEvent.CheckPermissions)
+        before(BootEvent.ReopenVersions, BootEvent.CheckPermissions)
+        before(BootEvent.RepairPayload, BootEvent.CheckPermissions)
+        before(BootEvent.CheckPermissions, BootEvent.ShowPermissions)
+        before(BootEvent.ShowPermissions, BootEvent.StartGuest)
     }
 
     data class Inspection(val gate: PayloadGate, val key: String, val rowId: String)
@@ -79,7 +86,16 @@ internal class BootGateSequence(names: Array<String>) {
         entries: suspend (RomRef) -> List<RomVersionEntry>,
         inspect: suspend (RomRef) -> Inspection?,
         ask: suspend (RomGate) -> Boolean,
+    ): Result = run(binding, entries, inspect, { emptyMap() }, ask)
+
+    suspend fun run(
+        binding: suspend () -> RomRef?,
+        entries: suspend (RomRef) -> List<RomVersionEntry>,
+        inspect: suspend (RomRef) -> Inspection?,
+        permissions: suspend () -> Map<Capability, HostGrant>,
+        ask: suspend (RomGate) -> Boolean,
     ): Result {
+        var gaps = emptyMap<Capability, HostGrant>()
         var bindingSnapshot: RomRef? = null
         var newer: RomVersionEntry? = null
         var missing = false
@@ -112,6 +128,14 @@ internal class BootGateSequence(names: Array<String>) {
                 BootEvent.OpenRomList -> if (inspection?.gate == PayloadGate.Missing) return@execute Result.OpenRomList
                 BootEvent.RepairPayload -> inspection?.takeIf { it.gate == PayloadGate.NeedsExtract }?.let {
                     return@execute Result.Repair(it.key, it.rowId)
+                }
+                BootEvent.CheckPermissions -> gaps = permissions()
+                BootEvent.ShowPermissions -> while (gaps.isNotEmpty()) {
+                    val current = gaps
+                    val granted = ask(RomGate(event, "权限未授予", "部分功能需要实体机授权", "确定", "本次跳过", current))
+                    val ref = binding() ?: return@execute Result.NoInstance
+                    if (ref != bindingSnapshot || inspect(ref) != inspection) return@execute Result.OpenVersions
+                    gaps = permissions().filter { (key, grant) -> granted || current[key] != grant }
                 }
                 BootEvent.StartGuest -> {
                     check(inspection?.gate == PayloadGate.Ready)
