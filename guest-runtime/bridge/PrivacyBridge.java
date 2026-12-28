@@ -3,10 +3,9 @@
 package me.kanadex.geometryos.bridge;
 
 import android.app.AppOpsManager;
-import android.content.ClipData;
-import android.content.ClipDescription;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.pm.PackageManager;
 import android.location.Criteria;
 import android.location.Location;
 import android.location.LocationManager;
@@ -15,7 +14,6 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.Process;
 import android.os.SystemClock;
-import android.util.Base64;
 import java.io.BufferedReader;
 import java.io.FileDescriptor;
 import java.io.FileInputStream;
@@ -25,6 +23,7 @@ import java.io.PrintStream;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import me.kanadex.geometryos.privacy.ClipboardSync;
 
 /*
  * 客体内的独立进程。只接受父进程管道中的纯文本和坐标，失去管道即撤销监听和定位源。
@@ -33,15 +32,11 @@ import java.util.ArrayList;
 public final class PrivacyBridge {
     private final PrintStream out = new PrintStream(new FileOutputStream(FileDescriptor.out), true);
     private final Handler main = new Handler(Looper.getMainLooper());
-    private ClipboardManager clipboard;
+    private ClipboardSync clipboard;
     private LocationManager location;
     private final Context system;
     private final ArrayList<String> providers = new ArrayList<>();
     private final ArrayList<String> submitted = new ArrayList<>();
-    private final ClipboardManager.OnPrimaryClipChangedListener listener = this::send;
-    private boolean toHost;
-    private boolean toGuest;
-    private String previous;
     private Location fix;
     private ProviderDemand demand;
 
@@ -50,16 +45,57 @@ public final class PrivacyBridge {
     }
 
     public static void main(String[] args) throws Exception {
-        if (args.length != 1 || Integer.parseInt(args[0]) != Build.VERSION.SDK_INT ||
-                Process.myUid() != 1000 || System.getenv("A10VM_ROOTFS") == null) return;
+        if (args.length != 2 || Integer.parseInt(args[0]) != Build.VERSION.SDK_INT ||
+                System.getenv("A10VM_ROOTFS") == null) return;
+        boolean sharing = "clipboard".equals(args[1]);
+        boolean useShell = sharing && Build.VERSION.SDK_INT >= 29;
+        if ((!sharing && !"location".equals(args[1])) || Process.myUid() != (useShell ? 2000 : 1000)) return;
         if (Looper.myLooper() == null) Looper.prepareMainLooper();
         Class<?> thread = Class.forName("android.app.ActivityThread");
-        Context context = (Context) thread.getMethod("getSystemContext")
-                .invoke(thread.getMethod("systemMain").invoke(null));
+        Object runtime = thread.getMethod("systemMain").invoke(null);
+        Context context = (Context) thread.getMethod("getSystemContext").invoke(runtime);
         PrivacyBridge bridge = new PrivacyBridge(context);
+        if (sharing) {
+            try {
+                bridge.attachClipboard(useShell ? shellContext(thread, runtime) : context);
+            } catch (Exception failure) {
+                bridge.unavailable('C', "context", failure);
+                return;
+            }
+        }
         new Thread(bridge::receive, "privacy-input").start();
         bridge.out.println("VB1 READY");
         Looper.loop();
+    }
+
+    // createPackageContext 会继承系统上下文的 AppOps 归属。按本进程的客体 UID 创建独立应用上下文。
+    private static Context shellContext(Class<?> thread, Object runtime) throws Exception {
+        String pkg = "com.android.shell";
+        Class<?> compatibility = Class.forName("android.content.res.CompatibilityInfo");
+        Object loaded = thread.getMethod("getPackageInfo", String.class, compatibility, int.class)
+                .invoke(runtime, pkg, compatibility.getField("DEFAULT_COMPATIBILITY_INFO").get(null), 0);
+        if (loaded == null) throw new PackageManager.NameNotFoundException(pkg);
+        Method create = Class.forName("android.app.ContextImpl").getDeclaredMethod(
+                "createAppContext", thread, Class.forName("android.app.LoadedApk"));
+        create.setAccessible(true);
+        Context context = (Context) create.invoke(null, runtime, loaded);
+        if (context.getApplicationInfo().uid != Process.myUid() || !pkg.equals(context.getOpPackageName()))
+            throw new SecurityException("Guest clipboard identity mismatch");
+        return context;
+    }
+
+    private void attachClipboard(Context context) {
+        ClipboardManager service = context.getSystemService(ClipboardManager.class);
+        if (service == null) throw new IllegalStateException("Clipboard unavailable");
+        boolean readable = Build.VERSION.SDK_INT < 29 ||
+                context.checkSelfPermission("android.permission.READ_CLIPBOARD_IN_BACKGROUND")
+                        == PackageManager.PERMISSION_GRANTED;
+        if (!readable) out.println("VB1 UNAVAILABLE C permission");
+        clipboard = new ClipboardSync(service, false, new ClipboardSync.Port() {
+            public boolean allowed(boolean read) { return !read || readable; }
+            public void send(String frame) { out.println("VB1 " + frame); }
+            public void event(String state) { out.println("VB1 CLIP " + state); }
+        });
     }
 
     private void receive() {
@@ -74,8 +110,8 @@ public final class PrivacyBridge {
             out.println("VB1 CLOSED");
         } finally {
             main.post(() -> {
-                command("C 0");
-                command("P");
+                if (clipboard != null) clipboard.close();
+                else command("P");
                 System.exit(0);
             });
         }
@@ -83,26 +119,8 @@ public final class PrivacyBridge {
 
     private void command(String line) {
         try {
-            if (line.startsWith("C ")) {
-                toGuest = line.equals("C BOTH") || line.equals("C TO_GUEST");
-                boolean enable = line.equals("C BOTH") || line.equals("C TO_HOST");
-                if ((enable || toGuest) && clipboard == null)
-                    clipboard = system.getSystemService(ClipboardManager.class);
-                if ((enable || toGuest) && clipboard == null) {
-                    out.println("VB1 UNAVAILABLE C service");
-                    return;
-                }
-                if (enable == toHost) return;
-                if (enable) clipboard.addPrimaryClipChangedListener(listener);
-                else clipboard.removePrimaryClipChangedListener(listener);
-                previous = null;
-                toHost = enable;
-            } else if (line.startsWith("T ") && toGuest) {
-                String value = new String(Base64.decode(line.substring(2), Base64.NO_WRAP), StandardCharsets.UTF_8);
-                if (value.length() > 0 && !value.equals(previous)) {
-                    previous = value;
-                    clipboard.setPrimaryClip(ClipData.newPlainText("VerseBox", value));
-                }
+            if (clipboard != null) {
+                clipboard.receive(line);
             } else if (line.equals("P")) {
                 resetPosition();
             } else if (line.startsWith("H ")) {
@@ -259,23 +277,4 @@ public final class PrivacyBridge {
             main.postDelayed(this, 2000);
         }
     };
-
-    private void send() {
-        if (!toHost) return;
-        try {
-            ClipData clip = clipboard.getPrimaryClip();
-            if (clip == null || clip.getItemCount() != 1 ||
-                    !clip.getDescription().hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN)) return;
-            if (clip.getDescription().getExtras() != null &&
-                    clip.getDescription().getExtras().getBoolean("android.content.extra.IS_SENSITIVE")) return;
-            CharSequence text = clip.getItemAt(0).getText();
-            if (text == null || text.length() == 0 || text.length() > 65536 || text.toString().equals(previous)) return;
-            byte[] data = text.toString().getBytes(StandardCharsets.UTF_8);
-            if (data.length > 65536) return;
-            previous = text.toString();
-            out.println("VB1 T " + Base64.encodeToString(data, Base64.NO_WRAP));
-        } catch (RuntimeException denied) {
-            unavailable('C', "read", denied);
-        }
-    }
 }

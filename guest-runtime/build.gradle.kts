@@ -7,6 +7,7 @@ val bridgePlatform = androidComponents.sdkComponents.bootClasspath
 val bridgeCompiler = androidComponents.sdkComponents.sdkDirectory.map { it.file("build-tools/35.0.0/lib/d8.jar") }
 val bridgeClasses = tasks.register<JavaCompile>("compilePrivacyBridge") {
     source(fileTree("bridge") { include("**/*.java") })
+    source("src/main/java/me/kanadex/geometryos/privacy/ClipboardSync.java")
     classpath = files(bridgePlatform)
     destinationDirectory.set(layout.buildDirectory.dir("privacy/classes"))
     options.encoding = "UTF-8"

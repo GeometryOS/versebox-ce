@@ -1216,13 +1216,18 @@ public final class FrameworkSession implements AutoCloseable {
         desktopChecked.thenRun(action);
     }
 
-    public Process startPrivacyBridge(File adapter) throws Exception {
+    public Process startPrivacyBridge(File adapter, boolean clipboard) throws Exception {
         if (!isAlive() || desktopEnvironment == null) throw new IllegalStateException("Guest is offline");
         Map<String, String> environment = packageEnvironment();
+        // Android 10 起，客体剪贴板读者须具备对应的系统授权。定位仍使用原来的系统进程。
+        if (clipboard && files.frameworkSdk() >= 29) {
+            environment.put("A10VM_GUEST_UID", "2000");
+            environment.put("A10VM_GUEST_GID", "2000");
+        }
         String extra = ":" + adapter.getCanonicalPath();
         environment.put("CLASSPATH", environment.get("CLASSPATH") + extra);
         List<String> command = applicationArguments("me.kanadex.geometryos.bridge.PrivacyBridge",
-                extra, new String[]{Integer.toString(files.frameworkSdk())});
+                extra, new String[]{Integer.toString(files.frameworkSdk()), clipboard ? "clipboard" : "location"});
         command.set(0, files.nativeFile(command.get(0)).getPath());
         command.add(0, files.nativeFile("ld-android.so").getPath());
         ProcessBuilder builder = new ProcessBuilder(command).directory(new File(directory, "rootfs"));

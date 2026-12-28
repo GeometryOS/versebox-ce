@@ -280,9 +280,14 @@ class FullscreenActivity : ComponentActivity() {
         if (lifecycle.currentState == Lifecycle.State.RESUMED) applyGateDecision()
     }
 
+    private val clipboardWindow = Any()
+    private var resumedForSharing = false
+
     override fun onPostResume() {
         super.onPostResume()
         if (deviceId.isNotEmpty()) VmService.refreshPrivacy(deviceId)
+        resumedForSharing = true
+        PrivacyChannel.focus(deviceId, clipboardWindow, hasWindowFocus())
         bootViewModel?.refreshPermissions()
         applyGateDecision()
     }
@@ -294,8 +299,13 @@ class FullscreenActivity : ComponentActivity() {
         bootViewModel?.dispatch(io.a10vm.ui.boot.BootAction.RespondToGate(answer.first, answer.second))
     }
 
+    override fun onPause() {
+        resumedForSharing = false
+        PrivacyChannel.focus(deviceId, clipboardWindow, false)
+        super.onPause()
+    }
+
     override fun onStop() {
-        PrivacyChannel.focus(deviceId, false)
         if (deviceId.isNotEmpty()) vm.unbind()
         display?.connect(null)
         super.onStop()
@@ -303,7 +313,7 @@ class FullscreenActivity : ComponentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        PrivacyChannel.focus(deviceId, hasFocus)
+        PrivacyChannel.focus(deviceId, clipboardWindow, resumedForSharing && hasFocus)
         if (hasFocus) hideSystemBars()
     }
 

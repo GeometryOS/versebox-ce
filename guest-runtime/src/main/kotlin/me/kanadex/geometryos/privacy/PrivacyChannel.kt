@@ -2,8 +2,6 @@
 // Copyright (C) 2026 VerseBox contributors
 package me.kanadex.geometryos.privacy
 
-import android.content.ClipData
-import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.location.Location
@@ -12,7 +10,6 @@ import android.location.LocationManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.util.Base64
 import android.util.Log
 import io.a10vm.guestruntime.FrameworkSession
 import io.a10vm.guestruntime.StartupLog
@@ -25,36 +22,33 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /*
- * 每台实例持有独立子进程和管道。前台窗口只分配剪贴板的读写权，
+ * 每台实例独立管理定位与剪贴板进程。前台窗口只分配剪贴板的读写权，
  * 旧管道、失焦窗口和已经撤销的监听均不能向另一台实例投递数据。
  */
 class PrivacyChannel(
     context: Context, private val id: String, private val directory: File, private val startup: StartupLog,
 ) : AutoCloseable {
     private val app = context.applicationContext
-    private val clipboard = app.getSystemService(ClipboardManager::class.java)
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "privacy-$id") }
     private val closed = AtomicBoolean()
     @Volatile private var policy = InstancePrivacy()
     private var observingDesktop = false
     private var desktopChecked = false
-    @Volatile private var peer: Process? = null
-    private var writer: PrintWriter? = null
-    private var watching = false
+    private var framework: FrameworkSession? = null
+    private val locationPipe = Pipe(false)
+    private val clipboardPipe = Pipe(true)
     private var locationCommand: String? = null
     @Volatile private var generation = 0L
     private val position = HostPosition(
         app.getSystemService(LocationManager::class.java), main,
-        allowed = { !closed.get() && peer?.isAlive == true && policy.permits(app, Capability.POSITION) },
+        allowed = { !closed.get() && locationPipe.alive && policy.permits(app, Capability.POSITION) },
         deliver = { token, fix, current ->
-            send("H $token ${fix.provider} ${fix.latitude} ${fix.longitude} ${fix.accuracy.coerceAtLeast(1f)}") {
+            locationPipe.send("H $token ${fix.provider} ${fix.latitude} ${fix.longitude} ${fix.accuracy.coerceAtLeast(1f)}") {
                 token == generation && current() && policy.permits(app, Capability.POSITION)
             }
         },
     )
-    private var lastText: String? = null
-    private val changes = ClipboardManager.OnPrimaryClipChangedListener { sendClipboard() }
 
     @Synchronized
     fun update(session: FrameworkSession, next: InstancePrivacy) {
@@ -73,44 +67,37 @@ class PrivacyChannel(
     }
 
     private fun applyPolicy(session: FrameworkSession, next: InstancePrivacy) {
-        worker.execute {
-            if (closed.get() || policy !== next) return@execute
-            try {
-                val live = next.permits(app, Capability.POSITION)
-                val fixed = next.position == PositionMode.FIXED
-                if (!next.clipboard && !live && !fixed) {
-                    if (peer != null) stopPeer()
-                    return@execute
-                }
-                val child = peer?.takeIf { it.isAlive } ?: startPeer(session)
-                if (closed.get() || policy !== next) return@execute
-                val command = when {
-                    fixed -> "P " + next[PrivacyField.COORDINATES].split(',').joinToString(" ") {
-                        it.trim().toDouble().toString()
-                    } + " 5"
-                    live -> "H"
-                    else -> "P"
-                }
-                // 其他设置变更不重建定位源。模式切换后，旧请求和排队的坐标都失效。
-                if (command != locationCommand) {
-                    locationCommand = command
-                    val token = ++generation
-                    main.post { if (child === peer && token == generation) position.stop() }
-                    writer?.println(if (live) "H $token" else command)
-                }
-                main.post {
-                    if (closed.get() || policy !== next || child !== peer) return@post
-                    active[id] = this
-                    syncClipboard()
-                }
-            } catch (failure: Exception) {
-                startup.record("PRIVACY", "bridge attach failed: " + failure.javaClass.simpleName)
-                stopPeer()
+        main.post {
+            if (closed.get() || policy !== next) return@post
+            framework = session
+            active[id] = this
+            syncClipboard()
+        }
+        enqueue {
+            if (policy !== next) return@enqueue
+            val live = next.permits(app, Capability.POSITION)
+            val fixed = next.position == PositionMode.FIXED
+            if (!live && !fixed) {
+                locationPipe.stop()
+                return@enqueue
+            }
+            if (!locationPipe.start(session) || policy !== next) return@enqueue
+            val command = when {
+                fixed -> "P " + next[PrivacyField.COORDINATES].split(',').joinToString(" ") {
+                    it.trim().toDouble().toString()
+                } + " 5"
+                else -> "H"
+            }
+            if (command != locationCommand) {
+                locationCommand = command
+                val token = ++generation
+                main.post { if (token == generation) position.stop() }
+                locationPipe.write(if (live) "H $token" else command)
             }
         }
     }
 
-    private fun startPeer(session: FrameworkSession): Process {
+    private fun prepareAdapter(): File {
         val target = File(directory, "versebox-privacy.jar")
         val temp = Files.createTempFile(directory.toPath(), "privacy", ".tmp")
         try {
@@ -122,156 +109,234 @@ class PrivacyChannel(
         } finally {
             Files.deleteIfExists(temp)
         }
-        val child = session.startPrivacyBridge(target)
-        locationCommand = null
-        peer = child
-        writer = PrintWriter(child.outputStream, true)
-        Thread({
+        return target
+    }
+
+    @Synchronized
+    private fun enqueue(task: () -> Unit) {
+        if (!closed.get()) worker.execute { if (!closed.get()) task() }
+    }
+
+    // 启停和写入按序执行，读端只向当前进程所对应的主线程会话投递。
+    private inner class Pipe(private val sharing: Boolean) {
+        @Volatile private var peer: Process? = null
+        private var writer: PrintWriter? = null
+        val alive get() = peer?.isAlive == true
+        private val name = if (sharing) "clipboard" else "bridge"
+
+        fun start(session: FrameworkSession): Boolean {
+            if (alive) return true
+            if (peer != null) stop()
+            return try {
+                val child = session.startPrivacyBridge(prepareAdapter(), sharing)
+                peer = child
+                writer = PrintWriter(child.outputStream, true)
+                Thread({ read(child) }, "privacy-$name-$id").start()
+                true
+            } catch (failure: Exception) {
+                startup.record("PRIVACY", "$name attach failed: " + failure.javaClass.simpleName)
+                stop()
+                false
+            }
+        }
+
+        private fun read(child: Process) {
+            val reported = mutableSetOf<String>()
+            fun once(state: String) {
+                if (reported.add(state)) startup.record("PRIVACY", state)
+            }
             try {
                 child.inputStream.bufferedReader().use { input ->
-                    val reported = mutableSetOf<String>()
                     var lastDemand: String? = null
                     while (child === peer && !closed.get()) {
                         val line = input.readLine() ?: break
                         if (line == "VB1 READY") {
-                            if (reported.add("ready")) startup.record("PRIVACY", "bridge_ready=1")
+                            once("${name}_ready=1")
+                            if (sharing) main.post {
+                                if (child === peer && !closed.get()) {
+                                    ready = true
+                                    syncClipboard()
+                                }
+                            }
+                        } else if (line.startsWith("VB1 UNAVAILABLE ")) {
+                            val reason = line.drop(18).takeIf { it.matches(Regex("[A-Za-z_]{1,24}( [A-Za-z]{1,64})?")) }
+                            val service = if (sharing) "clipboard" else "location"
+                            once("unavailable=$service" + (reason?.let { " $it" } ?: ""))
+                        } else if (sharing) {
+                            if ((line.startsWith("VB1 T ") || line.startsWith("VB1 ACK ")) &&
+                                line.length <= 90004 && directions != 0) {
+                                main.post {
+                                    if (child === peer && !closed.get()) clipboard?.receive(line.substring(4))
+                                }
+                            } else if (line.startsWith("VB1 CLIP ")) {
+                                val state = line.substring(9)
+                                if (state in clipboardEvents) once("clipboard_guest=$state")
+                            }
                         } else if (line.startsWith("VB1 DEMAND ")) {
                             val request = HostPosition.parse(line) ?: continue
                             if (request.token != generation) continue
-                            val state = "location_demand=" + request.sources
-                            if (lastDemand != state) {
-                                startup.record("PRIVACY", state)
-                                lastDemand = state
+                            if (lastDemand != request.sources) {
+                                startup.record("PRIVACY", "location_demand=" + request.sources)
+                                lastDemand = request.sources
                             }
                             main.post {
                                 if (child === peer && request.token == generation && !closed.get()) position.apply(request)
                             }
                         } else if (line == "VB1 LOCATION gps" || line == "VB1 LOCATION network") {
-                            val provider = line.substringAfterLast(' ')
-                            if (reported.add(provider)) startup.record("PRIVACY", "location_submitted=$provider")
-                        } else if (line.startsWith("VB1 UNAVAILABLE")) {
-                            val service = when (line.getOrNull(16)) {
-                                'P' -> "location"
-                                'C', 'T' -> "clipboard"
-                                else -> "unknown"
-                            }
-                            val reason = line.drop(18).takeIf { it.matches(Regex("[A-Za-z_]{1,24}( [A-Za-z]{1,64})?")) }
-                            val diagnostic = "unavailable=$service" + (reason?.let { " $it" } ?: "")
-                            if (reported.add(diagnostic)) startup.record("PRIVACY", diagnostic)
-                        } else if (line.startsWith("VB1 T ") && line.length in 7..90000 && canUse(Capability.CLIPBOARD_WRITE)) {
-                            val text = String(Base64.decode(line.substring(6), Base64.NO_WRAP), Charsets.UTF_8)
-                            main.post {
-                                if (peer === child && canUse(Capability.CLIPBOARD_WRITE) && text != lastText) {
-                                    lastText = text
-                                    runCatching { clipboard?.setPrimaryClip(ClipData.newPlainText(ORIGIN + id, text)) }
-                                }
-                            }
+                            once("location_submitted=" + line.substringAfterLast(' '))
                         }
                     }
                 }
             } catch (_: java.io.IOException) {
                 // 关闭会话会同时断开读写端
             } finally {
-                if (child === peer && !closed.get()) startup.record("PRIVACY", "bridge_ready=0")
-                main.post { if (child === peer && !closed.get()) detach() }
+                enqueue {
+                    if (child === peer) {
+                        startup.record("PRIVACY", "${name}_ready=0")
+                        stop()
+                    }
+                }
             }
-        }, "privacy-output-$id").start()
-        return child
+        }
+
+        fun send(line: String, valid: () -> Boolean) {
+            val child = peer ?: return
+            enqueue { if (child === peer && valid()) write(line) }
+        }
+
+        fun write(line: String) {
+            val output = writer ?: return
+            output.println(line)
+            if (output.checkError()) stop()
+        }
+
+        fun abort() {
+            peer?.destroyForcibly()
+        }
+
+        fun stop() {
+            val child = peer ?: return
+            peer = null
+            if (sharing) main.post {
+                disconnectClipboard()
+                if (!closed.get() && directions != 0 && !retried) {
+                    retried = true
+                    main.postDelayed({ if (!closed.get()) syncClipboard() }, 1000)
+                }
+            }
+            else {
+                locationCommand = null
+                generation++
+                main.post { position.stop() }
+            }
+            writer?.close()
+            writer = null
+            if (!child.waitFor(1200, TimeUnit.MILLISECONDS)) child.destroyForcibly()
+        }
     }
 
-    @Synchronized
-    private fun send(line: String, valid: () -> Boolean = { true }) {
-        val child = peer ?: return
-        if (closed.get()) return
-        val snapshot = policy
-        worker.execute {
-            if (closed.get() || child !== peer || snapshot !== policy || !valid()) return@execute
-            if (line.startsWith("T ") && !canUse(Capability.CLIPBOARD_READ)) return@execute
-            writer?.println(line)
-        }
+    @Volatile private var directions = 0
+    @Volatile private var epoch = 0L
+    private var ready = false
+    private var opened = false
+    private var retried = false
+    private val events = mutableSetOf<String>()
+    private val clipboard = app.getSystemService(ClipboardManager::class.java)?.let { manager ->
+        ClipboardSync(manager, true, object : ClipboardSync.Port {
+            override fun allowed(read: Boolean) = canUse(if (read) Capability.CLIPBOARD_READ else Capability.CLIPBOARD_WRITE)
+
+            override fun send(frame: String) {
+                val lease = epoch
+                clipboardPipe.send(frame) {
+                    frame == "C 0" || (lease == epoch && directions != 0 && focusId == id && policy.clipboard &&
+                        (!frame.startsWith("T ") || allowed(true)))
+                }
+            }
+
+            override fun event(state: String) {
+                if (events.add(state)) enqueue { startup.record("PRIVACY", "clipboard_host=$state") }
+            }
+        })
     }
 
     private fun canUse(direction: Capability) =
-        !closed.get() && focusId == id && peer?.isAlive == true && policy.permits(app, direction)
+        !closed.get() && focusId == id && policy.permits(app, direction)
+
+    private val releaseIdle = Runnable { enqueue { if (directions == 0) clipboardPipe.stop() } }
 
     private fun syncClipboard() {
-        val enable = canUse(Capability.CLIPBOARD_READ)
+        val session = framework ?: return
+        val sync = clipboard ?: return
+        val read = canUse(Capability.CLIPBOARD_READ)
         val write = canUse(Capability.CLIPBOARD_WRITE)
-        send(when {
-            enable && write -> "C BOTH"
-            enable -> "C TO_GUEST"
-            write -> "C TO_HOST"
-            else -> "C 0"
-        })
-        if (enable == watching) return
-        watching = enable
-        if (watching) {
-            try {
-                clipboard?.addPrimaryClipChangedListener(changes)
-            } catch (denied: SecurityException) {
-                watching = false
-                Log.w(TAG, "Clipboard listener denied for $id")
-                return
-            }
-            sendClipboard()
-        } else {
-            runCatching { clipboard?.removePrimaryClipChangedListener(changes) }
-            lastText = null
+        val next = (if (read) READ else 0) or (if (write) WRITE else 0)
+        if (directions != next) {
+            epoch++
+            directions = next
+            sync.close()
+            opened = false
+            retried = false
+            main.removeCallbacks(releaseIdle)
+            if (next == 0) main.postDelayed(releaseIdle, 15000)
+        }
+        if (next == 0 || opened) return
+        if (!ready || !clipboardPipe.alive) {
+            enqueue { if (directions != 0 && policy.clipboard) clipboardPipe.start(session) }
+            return
+        }
+        opened = true
+        val lease = epoch
+        sync.open(lease, read, write)
+        // 少数系统的窗口焦点通知先于剪贴板服务的前台判定。
+        if (read) main.postDelayed({ sync.publish(lease) }, 350)
+    }
+
+    private fun disconnectClipboard() {
+        ready = false
+        opened = false
+        epoch++
+        clipboard?.close()
+    }
+
+    override fun close() {
+        synchronized(this) {
+            if (!closed.compareAndSet(false, true)) return
+        }
+        main.post {
+            active.remove(id, this)
+            main.removeCallbacks(releaseIdle)
+            disconnectClipboard()
+            position.stop()
+        }
+        worker.execute {
+            clipboardPipe.stop()
+            locationPipe.stop()
+        }
+        worker.shutdown()
+        if (!worker.awaitTermination(3, TimeUnit.SECONDS)) {
+            clipboardPipe.abort()
+            locationPipe.abort()
         }
     }
 
-    private fun sendClipboard() {
-        if (!canUse(Capability.CLIPBOARD_READ)) return
-        val clip = runCatching { clipboard?.primaryClip }.getOrNull() ?: return
-        val description = clip.description
-        if (clip.itemCount != 1 || description.label?.startsWith(ORIGIN) == true ||
-            description.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true ||
-            !description.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN)) return
-        val value = clip.getItemAt(0).text?.toString() ?: return
-        if (value.isEmpty() || value == lastText || value.toByteArray().size > 65536) return
-        lastText = value
-        send("T " + Base64.encodeToString(value.toByteArray(), Base64.NO_WRAP))
-    }
-
-    private fun detach() {
-        active.remove(id, this)
-        if (watching) runCatching { clipboard?.removePrimaryClipChangedListener(changes) }
-        watching = false
-        lastText = null
-        position.stop()
-    }
-
-    private fun stopPeer() {
-        val child = peer
-        peer = null
-        main.post { if (peer == null) detach() }
-        writer?.close()
-        writer = null
-        if (child != null && !child.waitFor(1200, TimeUnit.MILLISECONDS)) child.destroyForcibly()
-    }
-
-    @Synchronized
-    override fun close() {
-        if (!closed.compareAndSet(false, true)) return
-        main.post { detach() }
-        worker.execute { stopPeer() }
-        worker.shutdown()
-        if (!worker.awaitTermination(2, TimeUnit.SECONDS)) peer?.destroyForcibly()
-    }
-
     companion object {
-        private const val ORIGIN = "VerseBox/"
-        private const val TAG = "VmPrivacy"
+        private const val READ = 1
+        private const val WRITE = 2
+        private val clipboardEvents = setOf("submitted", "listen_failed", "read_failed", "invalid_frame", "write_failed", "detach_failed")
         private val active = mutableMapOf<String, PrivacyChannel>()
         @Volatile private var focusId: String? = null
+        private var owner: Any? = null
 
-        fun focus(id: String, focused: Boolean) {
-            if (id.isEmpty() || (!focused && id != focusId)) return
+        fun focus(id: String, window: Any, focused: Boolean) {
+            if (id.isEmpty() || (!focused && owner !== window) || (focused && owner === window && focusId == id)) return
             val old = focusId
-            focusId = if (focused) id else null
-            if (old != focusId) {
-                active[old]?.syncClipboard()
-                active[focusId]?.syncClipboard()
+            focusId = null
+            owner = null
+            active[old]?.syncClipboard()
+            if (focused) {
+                owner = window
+                focusId = id
+                active[id]?.syncClipboard()
             }
         }
     }

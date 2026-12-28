@@ -52,6 +52,8 @@ Android 测试任务运行 `:guest-runtime:buildPrivacyBridge` 和 app 单元测
 
 `:guest-runtime:testDebugUnitTest` 通过测试变体引入同一份桥接源码。[定位夹具](../../guest-runtime/src/test/kotlin/me/kanadex/geometryos/bridge/LocationDemandTest.kt)覆盖空闲与被动监听、请求合并、分来源释放、撤权、跨实例回调和续期中断。客体进程类不进入宿主生产类路径。真机验收还需核对空闲、使用及停止后的实际订阅。
 
+[剪贴板夹具](../../guest-runtime/src/test/kotlin/me/kanadex/geometryos/bridge/ClipboardSyncTest.kt)用两份独立的系统剪贴板模拟双向通知、迟到的帧、撤权、敏感内容和实例交接。宿主与 D8 输入显式共用 [ClipboardSync.java](../../guest-runtime/src/main/java/me/kanadex/geometryos/privacy/ClipboardSync.java)。实机还须检查客体系统授权及两端实际粘贴结果，管道接通本身不能证明复制成功。
+
 本机渲染器使用独立源码树。CI 在固定提交的干净副本上以 `--fuzz=0` 应用 `tools/renderer-profile.patch`，再使用原构建脚本。升级到已包含该逻辑的提交时同步移除补丁和应用步骤。此过程不改 ROM 版本、下载来源或校验清单。
 
 ## 本机复现
