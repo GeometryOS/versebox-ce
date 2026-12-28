@@ -3,12 +3,15 @@
 package me.kanadex.geometryos.privacy
 
 import android.content.Context
-import android.hardware.Sensor
 import android.hardware.SensorManager
 import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import io.a10vm.guestruntime.HostSensorBridge
+import io.a10vm.runtime.VmDevice
 import io.a10vm.runtime.VmRegistry
 import io.a10vm.runtime.VmService
 import kotlinx.coroutines.CancellationException
@@ -19,6 +22,7 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -27,6 +31,9 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import me.kanadex.geometryos.privacy.PrivacyField.*
 import me.kanadex.geometryos.shared.vmsettings.GuestSettingCategories
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
 import java.util.UUID
 
 /*
@@ -72,9 +79,60 @@ internal data class PrivacyRow(
     val visible: Boolean = true,
 )
 
+/** 保存本次开机两端实际枚举的类型。传感器读数不落盘，未知结果不推断为不支持。 */
+internal data class SensorInventory(val linked: Boolean, val offered: Set<Int>, val guest: Set<Int>) {
+    companion object {
+        private val updates = MutableStateFlow(0L)
+        val revision = updates.asStateFlow()
+
+        private fun file(root: File) = File(root, "guest-sensors.json")
+        private fun key(device: VmDevice) = JSONArray(listOf(
+            device.id, device.romId, device.romPayload, device.romSource,
+        )).toString()
+
+        @Synchronized fun clear(root: File) {
+            file(root).delete()
+            updates.value++
+        }
+
+        @Synchronized fun record(root: File, device: VmDevice, inventory: SensorInventory) {
+            val target = file(root)
+            val data = JSONObject().put("binding", key(device)).put("linked", inventory.linked)
+                .put("offered", JSONArray(inventory.offered.sorted()))
+                .put("guest", JSONArray(inventory.guest.sorted())).toString().toByteArray()
+            try {
+                val temp = Files.createTempFile(root.toPath(), "guest-sensors", ".tmp")
+                try {
+                    Files.write(temp, data)
+                    Files.move(temp, target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                } finally {
+                    Files.deleteIfExists(temp)
+                }
+                updates.value++
+            } catch (failure: java.io.IOException) {
+                android.util.Log.w("VmSensors", "Cannot save sensor inventory", failure)
+            }
+        }
+
+        @Synchronized fun read(root: File, device: VmDevice): SensorInventory? = try {
+            val data = JSONObject(file(root).readText())
+            fun types(name: String): Set<Int> {
+                val values = data.getJSONArray(name)
+                return (0 until values.length()).mapTo(mutableSetOf()) { values.getInt(it) }
+            }
+            if (data.getString("binding") != key(device)) null
+            else SensorInventory(data.getBoolean("linked"), types("offered"), types("guest"))
+        } catch (_: java.io.IOException) {
+            null
+        } catch (_: org.json.JSONException) {
+            null
+        }
+    }
+}
+
 internal data class PrivacyPanel(
     val name: String, val profile: InstancePrivacy, val gaps: Map<Capability, HostGrant>,
-    val available: Set<Int>, val sensorBridge: Boolean, val id: String,
+    val available: Set<Int>, val inventory: SensorInventory?, val id: String,
     val network: Map<PrivacyField, String> = emptyMap(),
 ) {
     fun warning(row: PrivacyRow) = row.capability in gaps && row.checked != false
@@ -124,9 +182,13 @@ internal data class PrivacyPanel(
                 val on = profile.allowsSensor(type)
                 val summary = when {
                     type !in available -> "实体机不支持"
-                    !sensorBridge -> "当前系统尚未接入"
-                    on -> "已开启"
-                    else -> "已关闭"
+                    !on -> "已关闭"
+                    inventory == null -> "待启动检测"
+                    !inventory.linked -> "当前系统尚未接入"
+                    type in InstancePrivacy.stepSensors && Capability.STEPS in gaps -> "已开启"
+                    type !in inventory.offered -> "重启虚拟机后生效"
+                    type !in inventory.guest -> "当前系统未提供此传感器"
+                    else -> "已开启"
                 }
                 PrivacyRow(sensorNames[index], summary, checked = on, sensor = type, enabled = type in available,
                     capability = Capability.STEPS.takeIf { type in InstancePrivacy.stepSensors })
@@ -175,10 +237,11 @@ internal class PrivacyViewModel(
     private suspend fun read() = withContext(Dispatchers.IO) {
         val registry = VmRegistry.get(app)
         val device = checkNotNull(registry.find(id)) { "虚拟机已不存在" }
-        val sensors = app.getSystemService(SensorManager::class.java)?.getSensorList(Sensor.TYPE_ALL)
-            .orEmpty().filterNot { it.isWakeUpSensor || it.reportingMode == Sensor.REPORTING_MODE_ONE_SHOT }
+        val sensors = if (page == PanelSection.SENSORS)
+            HostSensorBridge.availableSensors(app.getSystemService(SensorManager::class.java)) else emptyList()
         content.value = PrivacyPanel(device.name, device.privacy, dispatcher.review(id),
-            sensors.map { it.type }.toSet(), device.romId.substringBefore('@') == "android10", id,
+            sensors.map { it.type }.toSet(),
+            if (page == PanelSection.SENSORS) SensorInventory.read(registry.rootOf(device), device) else null, id,
             if (page == PanelSection.NETWORK) NetworkProjection.preview(app, device.privacy, registry.rootOf(device).path)
             else emptyMap())
         if (prompt.value !in content.value?.gaps.orEmpty()) prompt.value = null
@@ -191,7 +254,8 @@ internal class PrivacyViewModel(
             awaitClose { observer.close() }
         }.flowOn(Dispatchers.IO)
         val registry = VmRegistry.get(app)
-        combine(registry.revision, PermissionDispatcher.changes, host) { _, _, _ -> Unit }
+        val sensors = if (page == PanelSection.SENSORS) SensorInventory.revision else flowOf(0L)
+        combine(registry.revision, PermissionDispatcher.changes, host, sensors) { _, _, _, _ -> Unit }
             .conflate().collect { serialized { read() } }
     }
 

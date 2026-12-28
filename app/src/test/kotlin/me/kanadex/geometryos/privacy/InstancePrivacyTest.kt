@@ -10,6 +10,7 @@ import android.os.Looper
 import android.os.Process
 import androidx.activity.ComponentActivity
 import io.a10vm.runtime.VmRegistry
+import io.a10vm.runtime.VmDevice
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -88,7 +89,7 @@ class InstancePrivacyTest {
         mode(read, AppOpsManager.MODE_ALLOWED)
         assertTrue(profile.permits(context, read))
         assertFalse(profile.permits(context, write))
-        val panel = PrivacyPanel("A", profile, gaps - read, emptySet(), false, "vm")
+        val panel = PrivacyPanel("A", profile, gaps - read, emptySet(), null, "vm")
         val row = panel.groups(PanelSection.OVERVIEW).getValue("共享").single()
         assertTrue(panel.warning(row))
         assertEquals(write, row.capability)
@@ -230,10 +231,38 @@ class InstancePrivacyTest {
         }
     }
 
+    @Test fun sensorsFollowActualGuestInventoryAndRomBinding() {
+        val gyro = Sensor.TYPE_GYROSCOPE
+        val accel = Sensor.TYPE_ACCELEROMETER
+        val device = VmDevice("left", "A", "android15@1.1.1", "a", "b", "c", romPayload = "A")
+        val root = File(context.cacheDir, UUID.randomUUID().toString()).apply { mkdirs() }
+        val offered = setOf(gyro, accel)
+        val evidence = SensorInventory(true, offered, setOf(gyro))
+        SensorInventory.record(root, device, evidence)
+        assertEquals(evidence, SensorInventory.read(root, device))
+        assertNull(SensorInventory.read(root, device.copy(id = "right")))
+        assertNull(SensorInventory.read(root, device.copy(romPayload = "B")))
+        assertNull(SensorInventory.read(root, device.copy(romSource = "LOCAL")))
+        val panel = PrivacyPanel("A", device.privacy, emptyMap(), offered, evidence, device.id)
+        fun PrivacyPanel.state(type: Int) = groups(PanelSection.SENSORS).values.single()
+            .single { it.sensor == type }.description
+        assertEquals("已开启", panel.state(gyro))
+        assertEquals("当前系统未提供此传感器", panel.state(accel))
+        assertEquals("实体机不支持", panel.state(Sensor.TYPE_PRESSURE))
+        assertEquals("已关闭", panel.copy(profile = device.privacy.sensor(gyro, false)).state(gyro))
+        assertEquals("待启动检测", panel.copy(inventory = null).state(gyro))
+        assertEquals("重启虚拟机后生效", panel.copy(inventory = evidence.copy(offered = setOf(accel))).state(gyro))
+        val old = device.copy(romId = "android10")
+        SensorInventory.record(root, old, SensorInventory(false, offered, emptySet()))
+        assertEquals("当前系统尚未接入", panel.copy(inventory = SensorInventory.read(root, old)).state(gyro))
+        SensorInventory.clear(root)
+        assertNull(SensorInventory.read(root, old))
+    }
+
     @Test fun bothThemesShareRowsWarningsAndConditionalEditors() {
         val p = InstancePrivacy().toggle(CAMERA, true).toggle(SHARE_WIFI, true).toggle(FOLLOW_WIFI, true)
         val panel = PrivacyPanel("Example", p, mapOf(camera to denied, Capability.WIFI to denied),
-            InstancePrivacy.sensorTypes.toSet(), true, "vm")
+            InstancePrivacy.sensorTypes.toSet(), null, "vm")
         val rows = panel.groups(PanelSection.OVERVIEW).values.first()
         assertEquals(listOf("网络", "相机", "麦克风", "传感器", "地理位置", "硬件信息"), rows.map { it.title })
         assertEquals(listOf("网络", "相机"), rows.filter(panel::warning).map { it.title })

@@ -6,6 +6,8 @@ import android.app.AppOpsManager;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.pm.PackageManager;
+import android.hardware.Sensor;
+import android.hardware.SensorManager;
 import android.location.Criteria;
 import android.location.Location;
 import android.location.LocationManager;
@@ -121,6 +123,8 @@ public final class PrivacyBridge {
         try {
             if (clipboard != null) {
                 clipboard.receive(line);
+            } else if (line.equals("S")) {
+                new Thread(this::reportSensors, "privacy-sensors").start();
             } else if (line.equals("P")) {
                 resetPosition();
             } else if (line.startsWith("H ")) {
@@ -139,6 +143,19 @@ public final class PrivacyBridge {
             }
         } catch (RuntimeException denied) {
             unavailable(line.startsWith("H ") ? 'P' : line.charAt(0), "command", denied);
+        }
+    }
+
+    private void reportSensors() {
+        try {
+            SensorManager manager = system.getSystemService(SensorManager.class);
+            java.util.Set<Integer> types = new java.util.TreeSet<>();
+            for (Sensor sensor : manager.getSensorList(Sensor.TYPE_ALL)) types.add(sensor.getType());
+            StringBuilder result = new StringBuilder("VB1 SENSORS");
+            for (int type : types) result.append(' ').append(type);
+            out.println(result);
+        } catch (RuntimeException failure) {
+            unavailable('S', "enumerate", failure);
         }
     }
 

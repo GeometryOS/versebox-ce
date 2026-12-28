@@ -14,6 +14,7 @@ import io.a10vm.guestruntime.FrameworkSession
 import io.a10vm.guestruntime.HostNetworkBridge
 import me.kanadex.geometryos.privacy.InstancePrivacy
 import me.kanadex.geometryos.privacy.PrivacyChannel
+import me.kanadex.geometryos.privacy.SensorInventory
 import io.a10vm.guestruntime.HostAudioBridge
 import io.a10vm.guestruntime.HostSensorBridge
 import io.a10vm.guestruntime.HostVibratorBridge
@@ -81,8 +82,11 @@ class NativeGraphicsSession(
     private val nonce = UUID.randomUUID().toString()
     private val network = HostNetworkBridge(context, stateRoot)
     private val audio = HostAudioBridge(context, stateRoot)
-    private val privacyChannel = PrivacyChannel(context, device.id, runtimeRoot, runtime.startupLog())
     private val sensors = HostSensorBridge(context, stateRoot)
+    private val privacyChannel = PrivacyChannel(context, device.id, runtimeRoot, runtime.startupLog()) { guest ->
+        SensorInventory.record(stateRoot, device,
+            SensorInventory(sensors.wasEnumerated(), sensors.offeredTypes().toSet(), guest))
+    }
     private val vibrator = HostVibratorBridge(context, stateRoot)
     private val battery = HostBatteryBridge(context, stateRoot)
     /**
@@ -248,6 +252,7 @@ class NativeGraphicsSession(
         updatePrivacy()
         network.start()
         audio.start()
+        SensorInventory.clear(stateRoot)
         sensors.start()
         vibrator.start()
         battery.start()

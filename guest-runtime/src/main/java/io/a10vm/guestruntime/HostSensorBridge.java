@@ -8,20 +8,24 @@ import android.hardware.SensorManager;
 import android.net.LocalSocket;
 import android.os.Handler;
 import android.os.HandlerThread;
+import java.io.BufferedOutputStream;
 import java.io.DataInputStream;
+import java.io.EOFException;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.List;
 import java.util.Map;
 import me.kanadex.geometryos.privacy.Capability;
 import me.kanadex.geometryos.privacy.InstancePrivacy;
 
 /** Host sensor subscriptions shared by the guest Sensors HAL command and polling channels. */
-public final class HostSensorBridge implements AutoCloseable, SensorEventListener2 {
+public final class HostSensorBridge implements AutoCloseable {
     private final SensorManager manager;
     private final Context context;
     private volatile InstancePrivacy privacy = new InstancePrivacy();
@@ -33,23 +37,28 @@ public final class HostSensorBridge implements AutoCloseable, SensorEventListene
 
     public synchronized void applyPrivacy(InstancePrivacy next) {
         privacy = next;
-        for (int handle : new ArrayList<>(enabled.keySet())) {
-            if (!allowed(sensors.get(handle - 1).getType())) activate(handle, false);
+        for (int handle : requested) {
+            boolean permit = allowed(sensors.get(handle - 1).getType());
+            if (permit != enabled.containsKey(handle)) subscribe(handle, permit);
         }
     }
     private final HostStreamServer server;
     private final java.io.File capabilityFile;
     private final List<Sensor> sensors = new ArrayList<>();
-    private final Map<Sensor, Integer> handles = new HashMap<>();
     private final Map<Integer, Long> periods = new HashMap<>();
     private final Map<Integer, Long> latencies = new HashMap<>();
-    private final Map<Integer, Boolean> enabled = new HashMap<>();
-    private final Map<Integer, Integer> flushes = new HashMap<>();
+    // Keep guest demand while the owner temporarily suspends the physical subscription.
+    private final Set<Integer> requested = new HashSet<>();
+    private final Map<Integer, Registration> enabled = new HashMap<>();
     private final ArrayDeque<Sample> events = new ArrayDeque<>();
     private HandlerThread thread;
     private Handler handler;
     private boolean running;
-    private boolean invalidOrientationLogged;
+    private volatile boolean listed;
+    private volatile List<Integer> offered = java.util.Collections.emptyList();
+
+    public boolean wasEnumerated() { return listed; }
+    public List<Integer> offeredTypes() { return offered; }
 
     private static final class Sample {
         final long timestamp;
@@ -69,15 +78,21 @@ public final class HostSensorBridge implements AutoCloseable, SensorEventListene
         this.context = context.getApplicationContext();
         manager = context.getSystemService(SensorManager.class);
         capabilityFile = new java.io.File(stateRoot, "host-device-capabilities.json");
+        sensors.addAll(availableSensors(manager));
+        server = new HostStreamServer(context, stateRoot, "sensors", this::serve);
+    }
+
+    public static List<Sensor> availableSensors(SensorManager manager) {
+        List<Sensor> result = new ArrayList<>();
+        if (manager == null) return result;
         for (Sensor sensor : manager.getSensorList(Sensor.TYPE_ALL)) {
             int mode = sensor.getReportingMode();
             if (sensor.isWakeUpSensor() || mode == Sensor.REPORTING_MODE_ONE_SHOT ||
                     sensor.getType() == Sensor.TYPE_HEART_RATE || sensor.getType() == 32 /* dynamic meta */)
                 continue;
-            sensors.add(sensor);
-            handles.put(sensor, sensors.size());
+            result.add(sensor);
         }
-        server = new HostStreamServer(context, stateRoot, "sensors", this::serve);
+        return result;
     }
 
     public synchronized void start() throws IOException {
@@ -86,7 +101,8 @@ public final class HostSensorBridge implements AutoCloseable, SensorEventListene
         handler = new Handler(thread.getLooper());
         running = true;
         try {
-            org.json.JSONArray types = new org.json.JSONArray(types());
+            offered = types();
+            org.json.JSONArray types = new org.json.JSONArray(offered);
             java.nio.file.Files.write(capabilityFile.toPath(),
                     ("{\"sensorTypes\":" + types + "}\n").getBytes(StandardCharsets.UTF_8));
             server.start();
@@ -100,18 +116,26 @@ public final class HostSensorBridge implements AutoCloseable, SensorEventListene
     }
 
     private static void text(DataOutputStream output, String value) throws IOException {
-        byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
+        byte[] bytes = value == null ? new byte[0] : value.getBytes(StandardCharsets.UTF_8);
         output.writeInt(bytes.length); output.write(bytes);
     }
 
     private void serve(LocalSocket socket) throws Exception {
         DataInputStream input = new DataInputStream(socket.getInputStream());
-        DataOutputStream output = new DataOutputStream(socket.getOutputStream());
+        DataOutputStream output = new DataOutputStream(new BufferedOutputStream(socket.getOutputStream(), 2048));
+        exchange(input, output);
+    }
+
+    void exchange(DataInputStream input, DataOutputStream output) throws IOException, InterruptedException {
         if (input.readInt() != 0x41313053 || input.readInt() != 1) throw new IOException("Sensor protocol");
         switch (input.readInt()) {
             case 1:
                 List<Integer> visible = new ArrayList<>();
                 for (int i = 0; i < sensors.size(); ++i) if (allowed(sensors.get(i).getType())) visible.add(i);
+                List<Integer> exposed = new ArrayList<>();
+                for (int index : visible) exposed.add(sensors.get(index).getType());
+                offered = exposed;
+                listed = true;
                 output.writeInt(visible.size());
                 for (int index : visible) {
                     Sensor sensor = sensors.get(index);
@@ -128,17 +152,22 @@ public final class HostSensorBridge implements AutoCloseable, SensorEventListene
             case 2: output.writeInt(activate(input.readInt(), input.readInt() != 0)); break;
             case 3: output.writeInt(batch(input.readInt(), input.readLong(), input.readLong())); break;
             case 4:
-                int count = input.readInt();
-                if (count < 1 || count > 256) throw new IOException("Sensor poll count");
-                List<Sample> samples = poll(count);
-                output.writeInt(samples.size());
-                for (Sample sample : samples) {
-                    output.writeLong(sample.timestamp); output.writeInt(sample.handle);
-                    output.writeInt(sample.type); output.writeInt(sample.accuracy);
-                    output.writeInt(sample.values.length);
-                    for (float value : sample.values) output.writeFloat(value);
+                // A10 closes after one reply. A15 can request another batch on the same stream.
+                while (true) {
+                    int count;
+                    try { count = input.readInt(); } catch (EOFException closed) { return; }
+                    if (count < 1 || count > 256) throw new IOException("Sensor poll count");
+                    List<Sample> samples = poll(count);
+                    output.writeInt(samples.size());
+                    for (Sample sample : samples) {
+                        output.writeLong(sample.timestamp); output.writeInt(sample.handle);
+                        output.writeInt(sample.type); output.writeInt(sample.accuracy);
+                        output.writeInt(sample.values.length);
+                        for (float value : sample.values) output.writeFloat(value);
+                    }
+                    output.flush();
+                    if (samples.isEmpty()) return;
                 }
-                break;
             case 5: output.writeInt(flush(input.readInt())); break;
             default: throw new IOException("Sensor command");
         }
@@ -147,37 +176,69 @@ public final class HostSensorBridge implements AutoCloseable, SensorEventListene
 
     private synchronized int activate(int handle, boolean active) {
         if (!running || handle < 1 || handle > sensors.size()) return -22;
-        Sensor sensor = sensors.get(handle - 1);
+        int result = subscribe(handle, active);
+        if (result == 0) {
+            if (active) requested.add(handle); else requested.remove(handle);
+        }
+        return result;
+    }
+
+    private int subscribe(int handle, boolean active) {
         if (!active) {
-            manager.unregisterListener(this, sensor); enabled.remove(handle);
-            flushes.remove(handle);
+            Registration previous = enabled.remove(handle);
+            if (previous != null) manager.unregisterListener(previous);
             events.removeIf(sample -> sample.handle == handle);
             return 0;
         }
+        return register(handle, periods.getOrDefault(handle, 20_000_000L), latencies.getOrDefault(handle, 0L));
+    }
+
+    // An existing listener/sensor pair cannot be registered twice. Install the new
+    // rate before retiring the old listener so a rejected change leaves it intact.
+    private int register(int handle, long period, long latency) {
+        Sensor sensor = sensors.get(handle - 1);
+        if (!allowed(sensor.getType())) return -13;
+        Registration old = enabled.get(handle);
+        if (old != null && old.period == period && old.latency == latency) return 0;
+        Registration next = new Registration(handle, period, latency);
         try {
-            if (!allowed(sensor.getType())) return -13;
-            long period = periods.containsKey(handle) ? periods.get(handle) : 20_000_000L;
-            long latency = latencies.containsKey(handle) ? latencies.get(handle) : 0;
-            if (!manager.registerListener(this, sensor, (int) Math.min(Integer.MAX_VALUE, period / 1000),
+            if (!manager.registerListener(next, sensor, (int) Math.min(Integer.MAX_VALUE, period / 1000),
                     (int) Math.min(Integer.MAX_VALUE, latency / 1000), handler)) return -19;
-            enabled.put(handle, true);
+            if (old != null) {
+                for (int i = 0; i < old.pending; i++) {
+                    if (!manager.flush(next)) {
+                        manager.unregisterListener(next);
+                        return -19;
+                    }
+                    next.pending++;
+                }
+                manager.unregisterListener(old);
+            }
+            enabled.put(handle, next);
             return 0;
-        } catch (SecurityException error) { return -13; }
+        } catch (SecurityException error) {
+            manager.unregisterListener(next);
+            return -13;
+        }
     }
 
     private synchronized int batch(int handle, long period, long latency) {
         if (handle < 1 || handle > sensors.size() || period < 0 || latency < 0) return -22;
-        periods.put(handle, Math.max(5_000_000L, period)); latencies.put(handle, latency);
-        return enabled.containsKey(handle) ? activate(handle, true) : 0;
+        period = Math.max(5_000_000L, period);
+        if (enabled.containsKey(handle)) {
+            int result = register(handle, period, latency);
+            if (result != 0) return result;
+        }
+        periods.put(handle, period);
+        latencies.put(handle, latency);
+        return 0;
     }
 
     private synchronized int flush(int handle) {
-        if (!enabled.containsKey(handle)) return -22;
-        int pending = flushes.containsKey(handle) ? flushes.get(handle) : 0;
-        flushes.put(handle, pending + 1);
-        if (manager.flush(this)) return 0;
-        if (pending == 0) flushes.remove(handle); else flushes.put(handle, pending);
-        return -22;
+        Registration current = enabled.get(handle);
+        if (current == null || !manager.flush(current)) return -22;
+        current.pending++;
+        return 0;
     }
 
     private synchronized List<Sample> poll(int count) throws InterruptedException {
@@ -192,38 +253,42 @@ public final class HostSensorBridge implements AutoCloseable, SensorEventListene
         events.addLast(sample); notifyAll();
     }
 
-    @Override public synchronized void onSensorChanged(SensorEvent event) {
-        Integer handle = handles.get(event.sensor);
-        if (!running || handle == null || !enabled.containsKey(handle)) return;
-        if (!allowed(event.sensor.getType())) { activate(handle, false); return; }
-        float[] values = SensorEventValues.copy(event.sensor.getType(), event.values);
-        if (values == null) {
-            if (!invalidOrientationLogged) {
-                android.util.Log.w("A10VM", "Ignoring host DEVICE_ORIENTATION outside Android 10 rotations: " +
-                        java.util.Arrays.toString(event.values));
-                invalidOrientationLogged = true;
+    private final class Registration implements SensorEventListener2 {
+        final int handle;
+        final long period, latency;
+        int pending;
+
+        Registration(int handle, long period, long latency) {
+            this.handle = handle;
+            this.period = period;
+            this.latency = latency;
+        }
+
+        @Override public void onSensorChanged(SensorEvent event) {
+            synchronized (HostSensorBridge.this) {
+                if (!running || enabled.get(handle) != this) return;
+                int type = event.sensor.getType();
+                if (!allowed(type)) { subscribe(handle, false); return; }
+                float[] values = SensorEventValues.copy(type, event.values);
+                if (values != null) enqueue(new Sample(event.timestamp, handle, type, event.accuracy, values));
             }
-            return;
         }
-        enqueue(new Sample(event.timestamp, handle, event.sensor.getType(), event.accuracy,
-                values));
-    }
 
-    @Override public synchronized void onFlushCompleted(Sensor sensor) {
-        Integer handle = handles.get(sensor);
-        if (running && handle != null && enabled.containsKey(handle) && flushes.containsKey(handle)) {
-            int pending = flushes.get(handle);
-            if (pending == 1) flushes.remove(handle); else flushes.put(handle, pending - 1);
-            enqueue(new Sample(android.os.SystemClock.elapsedRealtimeNanos(), handle, 0, 0, new float[0]));
+        @Override public void onFlushCompleted(Sensor sensor) {
+            synchronized (HostSensorBridge.this) {
+                if (!running || enabled.get(handle) != this || pending == 0) return;
+                pending--;
+                enqueue(new Sample(android.os.SystemClock.elapsedRealtimeNanos(), handle, 0, 0, new float[0]));
+            }
         }
-    }
 
-    @Override public void onAccuracyChanged(Sensor sensor, int accuracy) { }
+        @Override public void onAccuracyChanged(Sensor sensor, int accuracy) { }
+    }
 
     @Override public synchronized void close() {
         running = false; notifyAll();
-        manager.unregisterListener(this);
-        enabled.clear(); periods.clear(); latencies.clear(); flushes.clear(); events.clear();
+        for (Registration registration : enabled.values()) manager.unregisterListener(registration);
+        requested.clear(); enabled.clear(); periods.clear(); latencies.clear(); events.clear();
         server.close();
         if (thread != null) { thread.quitSafely(); thread = null; }
         handler = null;

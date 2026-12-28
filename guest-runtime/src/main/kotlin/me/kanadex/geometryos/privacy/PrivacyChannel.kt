@@ -27,6 +27,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 class PrivacyChannel(
     context: Context, private val id: String, private val directory: File, private val startup: StartupLog,
+    private val onSensors: (Set<Int>) -> Unit,
 ) : AutoCloseable {
     private val app = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
@@ -39,6 +40,9 @@ class PrivacyChannel(
     private val locationPipe = Pipe(false)
     private val clipboardPipe = Pipe(true)
     private var locationCommand: String? = null
+    private var inventoryRequested = false
+    private var inventoryPending = false
+    private val inventoryTimeout = Runnable { enqueue { finishInventory(null) } }
     @Volatile private var generation = 0L
     private val position = HostPosition(
         app.getSystemService(LocationManager::class.java), main,
@@ -77,11 +81,19 @@ class PrivacyChannel(
             if (policy !== next) return@enqueue
             val live = next.permits(app, Capability.POSITION)
             val fixed = next.position == PositionMode.FIXED
-            if (!live && !fixed) {
-                locationPipe.stop()
+            if (!live && !fixed && inventoryRequested) {
+                if (!inventoryPending || locationCommand != null) locationPipe.stop()
                 return@enqueue
             }
             if (!locationPipe.start(session) || policy !== next) return@enqueue
+            // 复用客体系统进程查询一次类型。定位关闭时收到回执即退出，不建立定位源。
+            if (!inventoryRequested) {
+                inventoryRequested = true
+                inventoryPending = true
+                main.postDelayed(inventoryTimeout, 8000)
+                locationPipe.write("S")
+            }
+            if (!live && !fixed) return@enqueue
             val command = when {
                 fixed -> "P " + next[PrivacyField.COORDINATES].split(',').joinToString(" ") {
                     it.trim().toDouble().toString()
@@ -95,6 +107,18 @@ class PrivacyChannel(
                 locationPipe.write(if (live) "H $token" else command)
             }
         }
+    }
+
+    private fun finishInventory(types: Set<Int>?) {
+        if (!inventoryPending) return
+        inventoryPending = false
+        main.removeCallbacks(inventoryTimeout)
+        if (types == null) startup.record("PRIVACY", "sensor_inventory=unavailable")
+        else {
+            startup.record("PRIVACY", "sensor_inventory=${types.size}")
+            onSensors(types)
+        }
+        if (locationCommand == null) locationPipe.stop()
     }
 
     private fun prepareAdapter(): File {
@@ -158,6 +182,13 @@ class PrivacyChannel(
                                     syncClipboard()
                                 }
                             }
+                        } else if (!sharing && (line == "VB1 SENSORS" || line.startsWith("VB1 SENSORS "))) {
+                            val types = line.split(' ').drop(2).map { it.toIntOrNull() ?: -1 }
+                            if (types.size <= 256 && types.all { it > 0 }) {
+                                enqueue { if (child === peer) finishInventory(types.toSet()) }
+                            }
+                        } else if (!sharing && line.startsWith("VB1 UNAVAILABLE S ")) {
+                            enqueue { if (child === peer) finishInventory(null) }
                         } else if (line.startsWith("VB1 UNAVAILABLE ")) {
                             val reason = line.drop(18).takeIf { it.matches(Regex("[A-Za-z_]{1,24}( [A-Za-z]{1,64})?")) }
                             val service = if (sharing) "clipboard" else "location"
@@ -304,6 +335,7 @@ class PrivacyChannel(
         }
         main.post {
             active.remove(id, this)
+            main.removeCallbacks(inventoryTimeout)
             main.removeCallbacks(releaseIdle)
             disconnectClipboard()
             position.stop()
